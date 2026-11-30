@@ -325,7 +325,7 @@ class SessionsDragPaths(unittest.TestCase):
                 encoding="utf-8",
             )
             (mod_dir / "herdr.js").write_text(
-                "export const state = { spaces: [], machines: [], panes: [], terminals: [], focused: null, agents: [], runs: [], menus: [], shared: {} };\n"
+                "export const state = { spaces: [], machines: [], panes: [], terminals: [], focused: null, agents: [], runs: [], menus: [], shared: {}, notifies: [], copied: [], buttons: new Map() };\n"
                 "export const spaces = () => state.spaces;\n"
                 "export const machines = () => state.machines;\n"
                 "export const panes = () => state.panes;\n"
@@ -333,6 +333,7 @@ class SessionsDragPaths(unittest.TestCase):
                 "export const focused = () => state.focused;\n"
                 "export const agents = () => state.agents;\n"
                 "export const run = (cmd, args) => state.runs.push([cmd, args]);\n"
+                "export const notify = (o) => state.notifies.push(o);\n"
                 "export const hc = async () => ({ code: 1, stdout: '', stderr: '' });\n"
                 "export const theme = () => ({ chrome: '#111', hover: '#222', selected: '#333', accent: '#444', foreground: '#fff', muted: '#aaa', dim: '#777', border: '#222', raised: '#181818', ansi2: '#0f0', ansi1: '#f00', ansi5: '#a0f', blocked: '#f80' });\n"
                 "export const shared = (k) => state.shared[k];\n"
@@ -354,7 +355,8 @@ class SessionsDragPaths(unittest.TestCase):
                 "export const normStatus = (s) => s ?? null;\n"
                 "export const statusMark = () => makeEl();\n"
                 "export const needsYou = () => makeEl();\n"
-                "export const iconButton = () => makeEl();\n"
+                "export const iconButton = (o) => { if (o?.id) state.buttons.set(o.id, o); return makeEl().id(o?.id ?? null); };\n"
+                "export const copyText = (_cx, txt) => state.copied.push(txt);\n"
                 "export const badge = () => makeEl();\n"
                 "export const treeRow = (o) => {\n"
                 "  const el = makeEl().id(o.id);\n"
@@ -379,7 +381,7 @@ class SessionsDragPaths(unittest.TestCase):
                 "export const tabLabel = (t) => t?.name ?? 'tab';\n"
                 "export const paneLabelOf = (p) => p?.title || p?.pane || 'pane';\n"
                 "export const paneSecondary = () => null;\n"
-                "export const place = (s) => s?.folder ?? '';\n"
+                "export const place = (s, ps = []) => { const tabs = new Set((s?.tabs ?? []).map((c) => c.id)); return ps.find((p) => tabs.has(p.tab) && p.cwd)?.cwd || s?.folder || ''; };\n"
                 "export const openView = () => {};\n"
                 "export const mKeyOf = (m) => m || 'local';\n"
                 "export const normHidden = () => ({ machines: new Set(), spaces: new Set(), tabs: new Set() });\n"
@@ -477,6 +479,77 @@ class SessionsDragPaths(unittest.TestCase):
         self.assertEqual(got["afterClick"][-1], ["pane.focus", {"pane": "p1"}])
         self.assertEqual(got["menuCount"], 1)
         self.assertEqual(got["afterReorder"], [["tab.move", {"id": "tb1", "index": 2}]])
+
+    def test_copy_path_command_hotkey_menu_kbd_and_hover_buttons(self):
+        got = self._run_sessions("""
+            state.spaces = [
+              { id: 'sp1', name: 'Repo', folder: '/srv/repo', machine: 'devbox', active: true, tabs: [
+                { id: 'tb1', name: 'One', active: true, index: 0 },
+                { id: 'tb2', name: 'Two', active: false, index: 1 },
+              ] },
+            ];
+            state.panes = [
+              { pane: 'p1', tab: 'tb1', cwd: '/srv/repo/src', terminal: 'devbox/t1', title: 'sh', focused: true },
+              { pane: 'p2', tab: 'tb1', cwd: '/srv/repo/lib', terminal: 'devbox/t2', title: 'sh2', focused: false },
+              { pane: 'p3', tab: 'tb2', cwd: '', terminal: 'devbox/t3', title: 'doc', focused: false },
+            ];
+            const view = new Sessions();
+            view.init({}, cx);
+            view.render(cx);
+
+            // Command copy-path for space, tab (focused pane cwd), tab fallback (space folder), pane, and machine (warning).
+            view.lastAct = {};
+            view.command('copy-path:s:sp1', cx);
+            view.lastAct = {};
+            view.command('copy-path:t:tb1', cx);
+            view.lastAct = {};
+            view.command('copy-path:t:tb2', cx);
+            view.lastAct = {};
+            view.command('copy-path:p:p2', cx);
+            view.lastAct = {};
+            view.command('copy-path:m:devbox', cx);
+            const copiedByCmd = [...state.copied];
+            const warns = state.notifies.filter((n) => n.level === 'warning').map((n) => n.title);
+
+            // Keyboard shortcut in Sessions tree (cmd-shift-c / ctrl-shift-c).
+            state.copied.length = 0;
+            view.cursor = 'p:p1';
+            view.lastAct = {};
+            view.key({ keystroke: 'cmd-shift-c' }, cx);
+            view.cursor = 's:sp1';
+            view.lastAct = {};
+            view.key({ keystroke: 'ctrl-alt-c' }, cx);
+            const copiedByKey = [...state.copied];
+
+            // Row hover copy-path button on space, tab, and pane rows.
+            state.copied.length = 0;
+            const hoverBtns = {};
+            for (const key of ['s:sp1', 't:tb1', 'p:p2']) {
+              state.buttons.clear();
+              view.hover = key;
+              view.render(cx);
+              const btn = state.buttons.get('copy-path-' + key);
+              hoverBtns[key] = Boolean(btn);
+              if (btn?.onClick) {
+                view.lastAct = {};
+                btn.onClick({}, cx);
+              }
+            }
+            const copiedByBtn = [...state.copied];
+
+            // Context menu Copy path items include kbd slot.
+            const spaceMenu = view.menuItems(view.byKey.get('s:sp1'));
+            const tabMenu = view.menuItems(view.byKey.get('t:tb1'));
+            const paneMenu = view.menuItems(view.byKey.get('p:p1'));
+            const menuCopyItems = [spaceMenu, tabMenu, paneMenu].map((m) => m.find((i) => i.label === 'Copy path')?.copy ?? null);
+            console.log(JSON.stringify({ copiedByCmd, warns, copiedByKey, hoverBtns, copiedByBtn, menuCopyItems }));
+        """)
+        self.assertEqual(got["copiedByCmd"], ["/srv/repo/src", "/srv/repo/src", "/srv/repo/src", "/srv/repo/lib"])
+        self.assertEqual(got["warns"], ["No path to copy"])
+        self.assertEqual(got["copiedByKey"], ["/srv/repo/src", "/srv/repo/src"])
+        self.assertEqual(got["hoverBtns"], {"s:sp1": True, "t:tb1": True, "p:p2": True})
+        self.assertEqual(got["copiedByBtn"], ["/srv/repo/src", "/srv/repo/src", "/srv/repo/lib"])
+        self.assertEqual(got["menuCopyItems"], ["/srv/repo/src", "/srv/repo/src", "/srv/repo/src"])
 
 if __name__ == "__main__":
     unittest.main()

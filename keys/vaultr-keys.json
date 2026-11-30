@@ -33,6 +33,8 @@
   "mod:ob-sessions": {
     "f2": "ob-sessions.rename",
     "delete": "ob-sessions.close",
-    "ctrl-enter": "ob-sessions.open-right"
+    "ctrl-enter": "ob-sessions.open-right",
+    "ctrl-shift-c": "ob-sessions.copy-path",
+    "ctrl-alt-c": "ob-sessions.copy-path"
   }
 }

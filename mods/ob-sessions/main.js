@@ -7,7 +7,7 @@
 // children and badges from the shared feed, context menus (ob-menu), keyboard navigation and reveal.
 //
 // Commands (herdr-app do ob-sessions.<cmd>): focus, reveal, collapse-all, expand-all, sort:<mode>,
-// auto-reveal:<on|off|toggle>, filter:<text>, menu[:<rowKey>], rename, close, open-right, new-tab,
+// auto-reveal:<on|off|toggle>, filter:<text>, menu[:<rowKey>], rename, close, open-right, copy-path[:<rowKey>], new-tab,
 // new-space, up, down, left, right, enter, toggle, cursor:<rowKey>, fold:<rowKey>,
 // hide-machine:<name>, show-machine:<name>, connect:<name>, bookmark:<rowKey>, inspect:<address>,
 // move-to:<tabId>, move:<fromKey>@<toKey> (the drag's drop, for tests).  Row keys: m:<machine|local> s:<space> t:<tab> p:<pane> r:<run> c:<agent> h:<addr>.
@@ -16,11 +16,11 @@ import { View, div } from "gpui-kit";
 import { v_flex, h_flex, Input, InputState, ScrollHandle, Scrollbar } from "gpui-base";
 import {
   spaces, machines, panes, terminals, focused, agents, run, hc, theme, shared, setShared, props,
-  nextCommand, settings, window as appWindow,
+  nextCommand, settings, notify, window as appWindow,
 } from "herdr";
 import {
   S, alpha, icon, programIcon, normStatus, RANK, statusMark, needsYou, iconButton, badge, treeRow,
-  avatar, emptyState, inputFrame, openMenu, ago, dur, tilde, highlight, takeFocus, bindingFor,
+  avatar, emptyState, inputFrame, openMenu, copyText, ago, dur, tilde, highlight, takeFocus, bindingFor,
   chordLabel, isBookmarked, toggleBookmark, machineLabel, machineOf, tabLabel, paneLabelOf, paneSecondary, place, openView,
   mKeyOf, normHidden, isMachineHidden, isSpaceHidden, isTabHidden, patchHidden, getHidden, updateHidden,
   hasMod,
@@ -586,6 +586,24 @@ export default class Sessions extends View {
     this.activate(n);
     run("pane.split", n.kind === "pane" ? { direction: "right", pane: n.reps.pane } : { direction: "right" });
   }
+  pathOf(n, ps = panes()) {
+    if (!n) return "";
+    if (n.kind === "pane") return n.pane?.cwd || (n.space ? place(n.space, ps) : "");
+    if (n.kind === "tab") {
+      const lead = ps.find((p) => p.tab === n.tab?.id && p.focused && p.cwd)
+        ?? ps.find((p) => p.tab === n.tab?.id && p.cwd);
+      return lead?.cwd || (n.space ? place(n.space, ps) : "");
+    }
+    if (n.kind === "space") return place(n.space, ps);
+    return "";
+  }
+  copyPath(n, cx) {
+    const target = n ?? this.byKey?.get(this.selectedKey(this.rows));
+    const path = this.pathOf(target);
+    if (!path) return notify({ title: "No path to copy", level: "warning", timeout: 1500 });
+    copyText(cx, path);
+    return notify({ title: "Copied path", body: path, level: "info", timeout: 1500 });
+  }
   bookmarkItem(n) {
     if (!n) return null;
     const m = n.reps?.machine ?? null;
@@ -669,6 +687,7 @@ export default class Sessions extends View {
       case "rename": if (this.once("rename")) this.rename(node(arg)); break;
       case "close": if (this.once("close")) this.close(node(arg)); break;
       case "open-right": if (this.once("open-right")) this.openRight(node(arg)); break;
+      case "copy-path": if (this.once("copy-path")) this.copyPath(node(arg), cx); break;
       case "new-tab": this.newTab(); break;
       case "new-space": this.newSpace(); break;
       case "up": this.moveCursor(-1); break;
@@ -719,6 +738,7 @@ export default class Sessions extends View {
     const sp = spaces();
     const items = [];
     const bm = (kind, id) => (isBookmarked(kind, id) ? "Remove bookmark" : "Bookmark");
+    const copyKbd = bindingFor("ob-sessions.copy-path") ?? bindingFor("ob-tabs.copy-path") ?? undefined;
     const sessionItems = (addr, paneId, cwd) => {
       const out = [];
       if (!addr) return out;
@@ -728,7 +748,7 @@ export default class Sessions extends View {
       if (agent) out.push({ label: agent.pinned ? "Unpin agent" : "Pin agent to the top", icon: agent.pinned ? "pin-off" : "pin", command: "terminal.pin", args: { terminal: addr, pinned: !agent.pinned } });
       out.push({ label: "Peek", icon: "eye", command: "terminal.peek", args: { terminal: addr } });
       out.push({ label: "Copy address", icon: "copy", copy: addr });
-      if (cwd) out.push({ label: "Copy path", icon: "copy", copy: cwd, hint: tilde(cwd).length > 22 ? "" : tilde(cwd) });
+      if (cwd) out.push({ label: "Copy path", icon: "copy", copy: cwd, hint: tilde(cwd).length > 22 ? "" : tilde(cwd), kbd: copyKbd });
       return out;
     };
     if (n.kind === "machine") {
@@ -753,7 +773,7 @@ export default class Sessions extends View {
       items.push({ label: "New tab here", icon: "square-pen", command: "tab.new", args: { space: w.id } });
       items.push({ label: "Rename…", icon: "rename", command: "space.rename", args: { id: w.id }, kbd: "shift-f2" });
       items.push({ label: bm("space", w.id), icon: isBookmarked("space", w.id) ? "bookmark" : "bookmark-plus", command: me(`bookmark:${n.key}`) });
-      if (cwd) items.push({ label: "Copy path", icon: "copy", copy: cwd });
+      if (cwd) items.push({ label: "Copy path", icon: "copy", copy: cwd, kbd: copyKbd });
       if (g && this.hasWorktreeMod) {
         items.push({ separator: true });
         items.push({ label: "New worktree…", icon: "git-branch", overlay: { mod: "worktree", kind: "dialog", width: 460, height: 280, props: { space: w.id, folder: cwd, action: "new" } } });
@@ -772,12 +792,12 @@ export default class Sessions extends View {
     if (n.kind === "tab") {
       const w = n.space, tab = n.tab;
       const ps = panes();
-      const cwd = (ps.find((p) => p.tab === tab.id && p.focused) ?? ps.find((p) => p.tab === tab.id))?.cwd;
+      const cwd = this.pathOf(n, ps);
       const tabs = w.tabs ?? [];
       const i = tabs.findIndex((x) => x.id === tab.id);
       items.push({ label: "Rename…", icon: "rename", command: "tab.rename", args: { id: tab.id }, kbd: "f2" });
       items.push({ label: bm("tab", tab.id), icon: isBookmarked("tab", tab.id) ? "bookmark" : "bookmark-plus", command: me(`bookmark:${n.key}`) });
-      if (cwd) items.push({ label: "Copy path", icon: "copy", copy: cwd });
+      if (cwd) items.push({ label: "Copy path", icon: "copy", copy: cwd, kbd: copyKbd });
       const isHidden = isTabHidden(this.hiddenState(), tab, w);
       items.push(isHidden
         ? { label: "Show tab", icon: "eye", command: me(`show-tab:${tab.id}`) }
@@ -922,6 +942,14 @@ export default class Sessions extends View {
     const selected = sel === r.key;
     const bmMark = (kind, id) => (isBookmarked(kind, id) ? icon("bookmark", 11, t.dim) : null);
     const ps = panes();
+    const copyHover = () => {
+      if (!hovered || !this.pathOf(n, ps)) return null;
+      return iconButton({
+        id: `copy-path-${r.key}`, icon: "copy", size: 20, iconSize: S.iconXs,
+        tip: `Copy path${keyLabel("ob-sessions.copy-path") || keyLabel("ob-tabs.copy-path")}`,
+        onClick: (_e, cx) => { this.copyPath(n, cx); cx.notify(); },
+      });
+    };
     if (n.kind === "space") {
       const w = n.space;
       o.lead = n.worktree
@@ -932,6 +960,8 @@ export default class Sessions extends View {
       if (!compact) o.after.push(this.gitTail(n.git, n, t));
       o.after.push(bmMark("space", w.id));
       if (hovered) {
+        const cp = copyHover();
+        if (cp) o.right.push(cp);
         o.right.push(iconButton({
           id: `hide-${r.key}`, icon: "eye-off", size: 20, iconSize: S.iconXs, tip: "Hide space",
           onClick: (_e, cx) => { this.hideSpace(w.id); cx.notify(); },
@@ -947,6 +977,8 @@ export default class Sessions extends View {
       if (n.secondary) o.after.push(div().min_w(0).flex_shrink(1).truncate().text_size(S.textXs).text_color(t.dim).child(n.secondary));
       if (isTabHidden(this.hiddenState(), tab, n.space) && !compact) o.right.push(this.tag("hidden", t));
       if (tab.status === "working" && tab.working_since && now - tab.working_since > 60000 && !compact) o.right.push(this.tag(ago(tab.working_since, now), t));
+      const cp = copyHover();
+      if (cp) o.right.push(cp);
       o.right.push(this.status(n.pane ? paneAttention(n.pane, this.tmap, this.dis) : tabAttention(tab, ps, this.tmap, this.dis), Boolean(n.pane?.program?.agent), t));
     } else if (n.kind === "pane") {
       const p = n.pane;
@@ -954,6 +986,8 @@ export default class Sessions extends View {
       o.labelColor = selected ? t.foreground : t.muted;
       if (p.terminal) o.after.push(bmMark("terminal", p.terminal));
       if (p.zoomed && !compact) o.right.push(this.tag("zoomed", t));
+      const cp = copyHover();
+      if (cp) o.right.push(cp);
       o.right.push(this.status(paneAttention(p, this.tmap, this.dis), Boolean(p.program?.agent), t));
     } else if (isSub) {
       const it = n.sub;
@@ -1223,6 +1257,7 @@ export default class Sessions extends View {
       case "f2": if (this.once("rename")) this.rename(r?.node); break;
       case "delete": case "cmd-backspace": if (this.once("close")) this.close(r?.node); break;
       case "ctrl-enter": case "cmd-enter": if (this.once("open-right")) this.openRight(r?.node); break;
+      case "ctrl-shift-c": case "cmd-shift-c": case "ctrl-alt-c": case "cmd-alt-c": if (this.once("copy-path")) this.copyPath(r?.node, cx); break;
       case "shift-f10": case "menu": if (r) this.menu(r.key); break;
       case "/": this.input.focus(); break;
       case "escape":

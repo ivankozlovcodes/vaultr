@@ -329,6 +329,12 @@ class OpenPlan(unittest.TestCase):
         self.assertEqual(toggled["hide"], [])
         self.assertEqual(toggled["select"], {"stack": "ob-lt-stack", "child": "ob-search"})
 
+    def test_tab_menu_copy_path_includes_kbd_hint(self):
+        src = Path(ROOT, "mods", "ob-tabs", "main.js").read_text(encoding="utf-8")
+        body = src[src.index("  tabMenu(space, tab) {"):]
+        body = body[:body.index("\n  }\n")]
+        self.assertRegex(body, r'label: "Copy path"[^\n]*kbd: bindingFor\("ob-tabs\.copy-path"\)')
+
 
 if __name__ == "__main__":
     unittest.main()

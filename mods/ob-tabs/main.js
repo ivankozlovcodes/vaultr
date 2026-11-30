@@ -343,7 +343,7 @@ export default class Tabs extends View {
     openMenu([
       { label: "Rename…", icon: "rename", command: "tab.rename", args: { id: tab.id }, kbd: bindingFor("tab.rename") ?? undefined },
       { label: marked ? "Remove bookmark" : "Bookmark", icon: marked ? "bookmark" : "bookmark-plus", command: `ob-tabs.bookmark:${tab.id}` },
-      path ? { label: "Copy path", icon: "copy", copy: path } : null,
+      path ? { label: "Copy path", icon: "copy", copy: path, kbd: bindingFor("ob-tabs.copy-path") ?? undefined } : null,
       { separator: true },
       ...hideItems,
       i > 0 ? { label: "Move left", icon: "arrow-left", command: "tab.move", args: { id: tab.id, index: i } } : null,

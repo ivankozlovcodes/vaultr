@@ -67,6 +67,7 @@ const SESSIONS = [
   ["ob-sessions.rename", "Rename selected", ["f2"], "Files: Rename file (F2)"],
   ["ob-sessions.close", "Close selected", ["delete"], "Files: Delete file"],
   ["ob-sessions.open-right", "Open selected to the right", ["ctrl-enter"], "Open link in new tab (Ctrl+Enter)"],
+  ["ob-sessions.copy-path", "Copy selected path", ["ctrl-shift-c", "ctrl-alt-c"], "Copy file path (yours: Ctrl+Shift+C)"],
 ];
 
 function safeKeys() {

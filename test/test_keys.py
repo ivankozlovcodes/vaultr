@@ -43,6 +43,15 @@ class VaultrSettingsKey(unittest.TestCase):
         self.assertEqual(KEYS["layout:vaultr"].get("ctrl-,"), "mod.open:ob-settings")
 
 
+class CopyPathKeys(unittest.TestCase):
+    def test_copy_path_is_bound_in_layout_and_sessions(self):
+        self.assertEqual(KEYS["layout:vaultr"].get("ctrl-shift-c"), "ob-tabs.copy-path")
+        self.assertEqual(KEYS["layout:vaultr"].get("ctrl-alt-c"), "ob-tabs.copy-path")
+        self.assertEqual(KEYS["mod:ob-sessions"].get("ctrl-shift-c"), "ob-sessions.copy-path")
+        self.assertEqual(KEYS["mod:ob-sessions"].get("ctrl-alt-c"), "ob-sessions.copy-path")
+        self.assertEqual(chords_for("macos", ["ctrl-shift-c", "ctrl-alt-c"]), ["cmd-shift-c", "cmd-alt-c"])
+
+
 def load_registry(keys_dict, platform="linux"):
     node = shutil.which("node")
     if not node:
