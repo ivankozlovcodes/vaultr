@@ -4,9 +4,15 @@
 // a parent started, and a background one with no parent (an hc run --bg child, a sub-agent, an agent in a tab
 // with no pane). Those without a parent show under "Unattached" in All.
 
-// Parent terminal address of `t` (ignoring self-loops).
+// Parent terminal address of `t` (falls back to forked_from / parent labels, qualifies remote machine, ignores self-loops).
 export function parentAddr(t) {
-  return t?.parent && t.parent !== t.address ? t.parent : null;
+  const raw = t?.parent || t?.labels?.forked_from || t?.labels?.parent || null;
+  if (!raw || typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  const i = typeof t?.address === "string" ? t.address.indexOf("/") : -1;
+  const addr = i > 0 && !trimmed.includes("/") ? `${t.address.slice(0, i)}/${trimmed}` : trimmed;
+  return addr !== t?.address ? addr : null;
 }
 
 // The terminal addresses that some pane shows. A mod pane has no terminal and places nothing.

@@ -363,6 +363,25 @@ class ListedTerminals(unittest.TestCase):
         )
         self.assertEqual(r, {"box/k1": "box/t1", "box/k2": "box/k1"})
 
+    def test_parent_addr_falls_back_to_forked_from_and_parent_labels(self):
+        r = run_terminals(
+            'const T = ['
+            '{address:"box/t11", state:"live", parent:null, labels:{forked_from:"t1"}},'
+            '{address:"t12", state:"live", parent:null, labels:{forked_from:"t2"}},'
+            '{address:"box/t13", state:"live", parent:null, labels:{parent:"other/t3"}},'
+            '{address:"box/t14", state:"live", parent:"box/t9", labels:{forked_from:"t1"}},'
+            '{address:"box/t15", state:"live", parent:null, labels:{forked_from:"t15"}}'
+            '];'
+            'return listedTerminals(T, []).map((t) => [t.address, t.parent ?? null]);'
+        )
+        self.assertEqual(r, [
+            ["box/t11", "box/t1"],
+            ["t12", "t2"],
+            ["box/t13", "other/t3"],
+            ["box/t14", "box/t9"],
+            ["box/t15", None],
+        ])
+
 
 TREE = Path(ROOT, "mods", "ob-outline", "tree.js")
 
