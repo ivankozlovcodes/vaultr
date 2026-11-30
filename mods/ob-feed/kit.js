@@ -622,9 +622,15 @@ export const machineOf = (addr) => (String(addr ?? "").includes("/") ? String(ad
 export const localId = (addr) => String(addr ?? "").split("/").pop();
 export const addrOn = (machine, id) => (machine ? `${machine}/${id}` : id);
 export const machineLabel = (m) => m ?? "This computer";
-// Parent terminal address of `t` (ignoring self-loops).
+// Parent terminal address of `t` (falls back to forked_from / parent labels, qualifies remote machine, ignores self-loops).
 export function parentAddrOf(t) {
-  return t?.parent && t.parent !== t.address ? t.parent : null;
+  const raw = t?.parent || t?.labels?.forked_from || t?.labels?.parent || null;
+  if (!raw || typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  const m = machineOf(t?.address);
+  const addr = m && !trimmed.includes("/") ? `${m}/${trimmed}` : trimmed;
+  return addr !== t?.address ? addr : null;
 }
 export function isChildTerminalOf(t, parentAddr) {
   if (!t || t.state !== "live" || !parentAddr || t.address === parentAddr) return false;
