@@ -584,6 +584,25 @@ class LiveCounts(unittest.TestCase):
         )
         self.assertEqual(r, [["bg", 1, True, ["k1", "k2"]]])
 
+    def test_session_groups_does_not_duplicate_unplaced_root_under_unattached(self):
+        # An unplaced live terminal with parent: null that owns child terminals is already a top-level
+        # group header; it must not also appear a second time under Unattached (null).
+        r = run_tree(
+            'const active = (k) => k.status === "working" || k.status === "blocked";'
+            'const data = { runs: [], agents: [], kids: ['
+            '  {address:"bg", parent:null, status:null},'
+            '  {address:"w1", parent:"bg", status:"working"},'
+            '  {address:"w2", parent:"bg", status:"working"},'
+            '  {address:"solo", parent:null, status:"working"}'
+            '] };'
+            'return sessionGroups([], data, { kidActive: active })'
+            '  .map(([a, x]) => [a, x.live, x.sessActive, x.kids.map((k) => k.address)]);'
+        )
+        self.assertEqual(r, [
+            ["bg", 2, False, ["w1", "w2"]],
+            [None, 1, False, ["solo"]],
+        ])
+
     def test_keep_live_ancestors_preserves_idle_parent_of_live_descendant(self):
         r = run_tree(
             'const active = (k) => k.status === "working" || k.status === "blocked";'

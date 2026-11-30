@@ -180,14 +180,26 @@ export function sessionGroups(sessions, data, opts = {}) {
   }
   const parentOf = buildParentMap(data?.kids, opts.parents);
   const target = (p) => resolveRoot(p ?? null, roots, parentOf);
+  const ownedRoots = new Set();
+  for (const r of data?.runs ?? []) { const root = target(r.parent); if (root) ownedRoots.add(root); }
+  for (const c of data?.agents ?? []) { const root = target(c.parent); if (root) ownedRoots.add(root); }
+  for (const k of data?.kids ?? []) { const root = target(k.parent); if (root) ownedRoots.add(root); }
   for (const r of data?.runs ?? []) { const x = slot(target(r.parent)); x.runs.push(r); x.live += r.live ? 1 : 0; x.at = Math.max(x.at, r.lastUpdate ?? 0); }
   for (const c of data?.agents ?? []) { const x = slot(target(c.parent)); x.agents.push(c); x.live += c.live ? 1 : 0; x.at = Math.max(x.at, c.updatedAt ?? 0); }
   for (const k of data?.kids ?? []) {
     const act = Boolean(kidActive(k));
+    const at = Number(k.status_ms ?? k.created_ms ?? 0) || (act ? now : 0);
+    // An unplaced root terminal that already owns children is its own group header; do not duplicate it under Unattached.
+    if (!k.parent && k.address && ownedRoots.has(k.address)) {
+      const x = slot(k.address);
+      if (act) x.sessActive = true;
+      x.at = Math.max(x.at, at);
+      continue;
+    }
     const x = slot(target(k.parent));
     x.kids.push(k);
     x.live += act ? 1 : 0;
-    x.at = Math.max(x.at, Number(k.status_ms ?? k.created_ms ?? 0) || (act ? now : 0));
+    x.at = Math.max(x.at, at);
   }
   for (const [p, x] of groups) {
     if (p && sessMeta.has(p)) {
