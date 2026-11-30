@@ -13,19 +13,21 @@
 
 const LONG_FOLDER = 24;   // characters: a longer folder keeps only its last two parts
 
-// Trims whitespace and drops leading non-alphanumeric symbols/emoji (preserving leading ~ or / paths).
+// Trims whitespace and drops leading spinners/emoji/stray punctuation while preserving paths (~ /),
+// opening brackets/quotes, and leading hashes (#123). Symbol-only titles (other than ~ or /) clean to "".
 export function cleanTitle(s) {
-  return String(s ?? "").trim().replace(/^[^\p{L}\p{N}~/]+/u, "").trim();
+  const out = String(s ?? "").trim().replace(/^[^\p{L}\p{N}~/#("'\[{“‘]+/u, "").trim();
+  if (!out) return "";
+  return /^[~/]/.test(out) || /[\p{L}\p{N}]/u.test(out) ? out : "";
 }
 
 // Meaningful terminal title: non-empty, not a bare path, not user@host, and not just the program's own name/key.
 export function tellingTitle(title, program) {
-  const raw = String(title ?? "").trim().replace(/^[^\p{L}\p{N}~/]+/u, "");
   const live = cleanTitle(title);
   if (!live) return "";
   const prog = String(program?.name ?? "").trim();
   const key = String(program?.key ?? "").trim().toLowerCase();
-  if (/^[~/]|^[A-Za-z]:\\/.test(raw) || live.includes("@")) return "";
+  if (/^[~/]|^[A-Za-z]:\\/.test(live) || live.includes("@")) return "";
   if (prog && live === prog) return "";
   if (key && live.toLowerCase() === key) return "";
   return live;
@@ -56,7 +58,7 @@ export function paneSecondary(tabName, label) {
 function kindOf(pane, ctx) {
   if (pane.kind) return pane.kind;
   if (pane.mod) return "mod";
-  if (pane.program?.agent || (typeof ctx?.sessionTitle === "string" && ctx.sessionTitle.trim())) return "agent";
+  if (pane.program?.agent || cleanTitle(ctx?.sessionTitle)) return "agent";
   if (pane.program?.shell) return "shell";
   return "program";
 }

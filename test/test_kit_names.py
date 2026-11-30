@@ -191,11 +191,16 @@ class CleanTitleAndWrappedAgent(unittest.TestCase):
         cases = [
             ("🟢 Refactor Graph Layout", "Refactor Graph Layout"),
             ("⠋ · Audit Session Sync", "Audit Session Sync"),
+            ("⠋ Working on tests", "Working on tests"),
+            ("● claude", "claude"),
+            ("$ make test", "make test"),
             ("— Build Bundle", "Build Bundle"),
             ("🟢 Working · Refactor Graph Layout", "Working · Refactor Graph Layout"),
             ("Idle: Audit Session Sync", "Idle: Audit Session Sync"),
             ("~/git/vaultr", "~/git/vaultr"),
             ("/usr/local/bin", "/usr/local/bin"),
+            ("~", "~"),
+            ("/", "/"),
             ("  plain session title  ", "plain session title"),
             ("🟢 ", ""),
             ("", ""),
@@ -204,6 +209,37 @@ class CleanTitleAndWrappedAgent(unittest.TestCase):
         for raw, want in cases:
             with self.subTest(raw=raw):
                 self.assertEqual(clean(raw), want)
+
+    def test_clean_title_preserves_leading_brackets_quotes_and_hashes(self):
+        cases = [
+            ("(venv) user@host", "(venv) user@host"),
+            ("[main] project", "[main] project"),
+            ("{dev} api", "{dev} api"),
+            ('"quoted" title', '"quoted" title'),
+            ("'quoted' title", "'quoted' title"),
+            ("#123 fix", "#123 fix"),
+            ("🟢 (venv) user@host", "(venv) user@host"),
+            ("⠋ [main] project", "[main] project"),
+            ('● "quoted" title', '"quoted" title'),
+            (") stray close", "stray close"),
+        ]
+        for raw, want in cases:
+            with self.subTest(raw=raw):
+                self.assertEqual(clean(raw), want)
+
+    def test_symbol_only_session_titles_clean_empty_and_fall_back(self):
+        for raw in ("⠋", "...", "()", "[]", '""', "#", "###", "🟢 ()"):
+            with self.subTest(raw=raw):
+                self.assertEqual(clean(raw), "")
+                self.assertEqual(
+                    label({"program": CLAUDE}, {"sessionTitle": raw, "home": "/fixture/user"}),
+                    "Claude Code",
+                )
+                self.assertEqual(
+                    label({"program": SHELL, "cwd": "/fixture/user/git/vaultr"}, {"sessionTitle": raw, "home": "/fixture/user"}),
+                    "~/git/vaultr",
+                )
+                self.assertEqual(label({}, {"sessionTitle": raw}), "Terminal")
 
     def test_shell_wrapped_agent_pane_uses_session_title(self):
         self.assertEqual(
