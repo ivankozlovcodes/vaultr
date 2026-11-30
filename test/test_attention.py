@@ -523,6 +523,8 @@ class WorkingSubagentRecordRollup(unittest.TestCase):
                 {"address": "box/t3", "parent": None, "state": "live", "status": "working", "labels": {"forked_from": "t3"}},
                 {"address": "t4", "parent": None, "state": "live", "status": "idle"},
                 {"address": "t5", "parent": None, "state": "live", "status": "working", "labels": {"parent": "t4"}},
+                {"address": "t2c", "parent": None, "state": "live", "status": "idle"},
+                {"address": "box/t7", "parent": "t2c", "state": "live", "status": "working"},
             ],
         }
         got = run_kit("""
@@ -530,27 +532,33 @@ class WorkingSubagentRecordRollup(unittest.TestCase):
             const ps = [
                 { pane: "p1", tab: "tb1", terminal: "box/t1", status: "idle" },
                 { pane: "p4", tab: "tb4", terminal: "t4", status: "idle" },
+                { pane: "p6", tab: "tb6", terminal: "t2c", status: "idle" },
             ];
             const sp1 = { id: "sp1", status: "idle", tabs: [{ id: "tb1", status: "idle" }] };
             const sp4 = { id: "sp4", status: "idle", tabs: [{ id: "tb4", status: "idle" }] };
+            const sp6 = { id: "sp6", status: "idle", tabs: [{ id: "tb6", status: "idle" }] };
             return {
                 remoteParent: K.parentAddrOf(tmap.get("box/t2")),
                 selfLoop: K.parentAddrOf(tmap.get("box/t3")),
                 localParent: K.parentAddrOf(tmap.get("t5")),
+                crossMachineParent: K.parentAddrOf(tmap.get("box/t7")),
                 agRemote: K.agentAttention({ address: "box/t1", status: "idle" }, tmap, {}),
                 tabRemote: K.tabAttention(sp1.tabs[0], ps, tmap, {}),
                 spaceRemote: K.spaceAttention(sp1, ps, tmap, {}),
                 tabLocal: K.tabAttention(sp4.tabs[0], ps, tmap, {}),
+                tabCrossMachine: K.tabAttention(sp6.tabs[0], ps, tmap, {}),
             };
         """, state)
         self.assertEqual(got, {
             "remoteParent": "box/t1",
             "selfLoop": None,
             "localParent": "t4",
+            "crossMachineParent": "t2c",
             "agRemote": "working",
             "tabRemote": "working",
             "spaceRemote": "working",
             "tabLocal": "working",
+            "tabCrossMachine": "working",
         })
 
 

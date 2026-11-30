@@ -622,9 +622,14 @@ export const machineOf = (addr) => (String(addr ?? "").includes("/") ? String(ad
 export const localId = (addr) => String(addr ?? "").split("/").pop();
 export const addrOn = (machine, id) => (machine ? `${machine}/${id}` : id);
 export const machineLabel = (m) => m ?? "This computer";
-// Parent terminal address of `t` (falls back to forked_from / parent labels, qualifies remote machine, ignores self-loops).
+// Parent terminal address of `t` (explicit t.parent is already qualified by Herdr; only local label fallbacks
+// forked_from/parent are prefixed with t's machine; self-loops are ignored).
 export function parentAddrOf(t) {
-  const raw = t?.parent || t?.labels?.forked_from || t?.labels?.parent || null;
+  if (typeof t?.parent === "string" && t.parent.trim()) {
+    const p = t.parent.trim();
+    return p !== t.address ? p : null;
+  }
+  const raw = t?.labels?.forked_from || t?.labels?.parent || null;
   if (!raw || typeof raw !== "string") return null;
   const trimmed = raw.trim();
   if (!trimmed) return null;
