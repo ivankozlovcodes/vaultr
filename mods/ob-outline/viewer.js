@@ -14,10 +14,10 @@
 
 import { div } from "gpui-kit";
 import { v_flex, h_flex, TextView, v_virtual_list, VirtualListScrollHandle, Scrollbar } from "gpui-base";
-import { props, exec, run, closeOverlay, settings, focused, terminals, keys } from "herdr";
-import { S, tc, icon, iconButton, alpha, ago, machineLabel, tilde, base, provider, statusMark, normStatus, stop } from "./kit.js";
+import { props, exec, run, closeOverlay, settings, focused, terminals, spaces, notify, keys } from "herdr";
+import { S, tc, icon, iconButton, alpha, ago, machineLabel, tilde, base, provider, statusMark, normStatus, stop, current } from "./kit.js";
 import { MONO, splitCmd, copied, revealTerminal, placedSessionOf } from "./obc.js";
-import { escapeOwner, moveTarget, DETACH_ICON, DETACH_POPUP_TIP } from "./actions.js";
+import { escapeOwner, moveTarget, keepTarget, DETACH_ICON, DETACH_POPUP_TIP } from "./actions.js";
 import { endStep, rowHeights } from "./tail.js";
 
 const LOG_MS = 1500, TX_MS = 4000;
@@ -121,7 +121,7 @@ export class Viewer {
   command(c, cx) {
     const [verb, arg] = splitCmd(c);
     if (verb === "viewer-follow") { this.follow = arg !== "off"; if (this.follow) this.askEnd(); }
-    else if (verb === "viewer-move") this.moveToMain();
+    else if (verb === "viewer-move") this.moveToMain(cx);
     else if (verb === "viewer-copy") copied(cx, "path", this.p.path);
     else if (verb === "viewer-close") this.close();
     else if (verb === "viewer-refresh") this.load(cx);
@@ -143,13 +143,47 @@ export class Viewer {
   }
 
   // Move to main window (structural), then the popup closes. An attached terminal gets a pane or a tab
-  // of its own (terminal.keep); a viewer becomes the same view as a mod pane beside the focused pane
-  // (a new tab when no pane has the focus).
-  moveToMain() {
+  // of its own (terminal.keep) on its machine (creating a space there first if none exists yet); a viewer
+  // becomes the same view as a mod pane beside the focused pane (a new tab when no pane has the focus).
+  moveToMain(cx = null) {
     const { overlay, ...rest } = this.p;
     if (this.isAttach()) {
-      if (overlay) closeOverlay(overlay);
-      run("terminal.keep", { terminal: rest.terminal });
+      if (!rest.terminal) return;
+      const mainSess = placedSessionOf(rest.terminal);
+      const plan = keepTarget(rest.terminal, spaces(), current().space, mainSess?.space?.id ?? null);
+      if (plan.action === "keep") {
+        if (overlay) closeOverlay(overlay);
+        if (plan.selectSpace) run("space.select", { id: plan.selectSpace });
+        run("terminal.keep", { terminal: rest.terminal });
+        return;
+      }
+      if (this.moving) return;
+      this.moving = true;
+      const name = String(rest.title || machineLabel(plan.machine) || "main").slice(0, 48);
+      run("space.new", { name, ...(plan.machine ? { machine: plan.machine } : {}) });
+      const waitForSpace = (tries) => {
+        const sp = (spaces() ?? []).find((s) => (s.machine ?? null) === plan.machine);
+        if (sp) {
+          this.moving = false;
+          if (overlay) closeOverlay(overlay);
+          run("space.select", { id: sp.id });
+          run("terminal.keep", { terminal: rest.terminal });
+          return;
+        }
+        if (tries >= 20 || !cx?.timer?.after) {
+          this.moving = false;
+          notify({
+            title: "Couldn't move to main window",
+            body: `No space on ${machineLabel(plan.machine)}. Create a space there first.`,
+            level: "warning",
+            timeout: 4000,
+          });
+          return;
+        }
+        cx.timer.after(150, () => waitForSpace(tries + 1));
+      };
+      if (cx?.timer?.after) cx.timer.after(150, () => waitForSpace(1));
+      else waitForSpace(20);
       return;
     }
     const mv = moveTarget(Boolean(focused()?.pane), rest);
@@ -164,7 +198,7 @@ export class Viewer {
       .hover((s) => s.bg(t.hover).text_color(t.foreground))
       .tooltip(this.isAttach() ? "Move this terminal to the main window (a pane or tab there); closes this popup" : "Move to the main window as a pane; closes this popup")
       .on_mouse_down("left", stop)
-      .on_click((_e, cx) => { cx.stop_propagation(); this.moveToMain(); })
+      .on_click((_e, cx) => { cx.stop_propagation(); this.moveToMain(cx); })
       .child(icon("split-right", S.iconXs))
       .child(div().whitespace_nowrap().child("Move to main window"));
   }

@@ -193,6 +193,31 @@ class PopupRules(unittest.TestCase):
         self.assertEqual(r[1]["verb"], "tab.new")
         self.assertEqual(r[1]["args"]["mod"], "ob-outline")
 
+    def test_keep_target_selects_machine_space_or_requests_space_creation(self):
+        r = run_actions(
+            'const sps = [{id:"sp-local", machine:null}, {id:"sp-box1", machine:"box"}, {id:"sp-box2", machine:"box"}];'
+            'return {'
+            '  sameMachine: A.keepTarget("t5", sps, sps[0]),'
+            '  crossWithPref: A.keepTarget("box/t7", sps, sps[0], "sp-box2"),'
+            '  crossFirst: A.keepTarget("box/t7", sps, sps[0]),'
+            '  emptyMachine: A.keepTarget("capsule/t7", sps, sps[0]),'
+            '  localFromRemote: A.keepTarget("t5", sps, sps[1]),'
+            '};'
+        )
+        self.assertEqual(r, {
+            "sameMachine": {"action": "keep", "selectSpace": None, "machine": None},
+            "crossWithPref": {"action": "keep", "selectSpace": "sp-box2", "machine": "box"},
+            "crossFirst": {"action": "keep", "selectSpace": "sp-box1", "machine": "box"},
+            "emptyMachine": {"action": "create-space", "selectSpace": None, "machine": "capsule"},
+            "localFromRemote": {"action": "keep", "selectSpace": "sp-local", "machine": None},
+        })
+
+    def test_viewer_uses_keep_target_for_attach_move_to_main(self):
+        src = VIEWER.read_text(encoding="utf-8")
+        self.assertIn("keepTarget(", src)
+        self.assertIn('"space.select"', src)
+        self.assertIn('"space.new"', src)
+
 
 TAIL = Path(ROOT, "mods", "ob-outline", "tail.js")
 
@@ -370,7 +395,8 @@ class ListedTerminals(unittest.TestCase):
             '{address:"t12", state:"live", parent:null, labels:{forked_from:"t2"}},'
             '{address:"box/t13", state:"live", parent:null, labels:{parent:"other/t3"}},'
             '{address:"box/t14", state:"live", parent:"box/t9", labels:{forked_from:"t1"}},'
-            '{address:"box/t15", state:"live", parent:null, labels:{forked_from:"t15"}}'
+            '{address:"box/t15", state:"live", parent:null, labels:{forked_from:"t15"}},'
+            '{address:"capsule/t7", state:"live", parent:"t2c"}'
             '];'
             'return listedTerminals(T, []).map((t) => [t.address, t.parent ?? null]);'
         )
@@ -380,6 +406,7 @@ class ListedTerminals(unittest.TestCase):
             ["box/t13", "other/t3"],
             ["box/t14", "box/t9"],
             ["box/t15", None],
+            ["capsule/t7", "t2c"],
         ])
 
 

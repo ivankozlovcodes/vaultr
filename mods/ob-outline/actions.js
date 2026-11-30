@@ -65,3 +65,22 @@ export function moveTarget(hasPane, props) {
   const args = { mod: "ob-outline", props };
   return hasPane ? { verb: "pane.split", args: { direction: "right", ...args } } : { verb: "tab.new", args };
 }
+
+// Keep an attached terminal in the main window: terminal.keep needs a space on the terminal's own machine.
+// If the current space is on another machine, pick `preferredSpaceId` (when on that machine) or the first space
+// there; if that machine has no spaces at all, create one there first.
+export function keepTarget(terminal, allSpaces = [], currentSpace = null, preferredSpaceId = null) {
+  const s = String(terminal ?? "");
+  const slash = s.indexOf("/");
+  const machine = slash > 0 ? s.slice(0, slash) : null;
+  const norm = (m) => (m ? String(m) : null);
+  if (currentSpace && norm(currentSpace.machine) === machine) {
+    return { action: "keep", selectSpace: null, machine };
+  }
+  const onMachine = (allSpaces ?? []).filter((sp) => sp && norm(sp.machine) === machine);
+  if (onMachine.length) {
+    const pref = preferredSpaceId ? onMachine.find((sp) => sp.id === preferredSpaceId) : null;
+    return { action: "keep", selectSpace: (pref ?? onMachine[0]).id, machine };
+  }
+  return { action: "create-space", selectSpace: null, machine };
+}
