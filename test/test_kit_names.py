@@ -310,5 +310,57 @@ class ManualRenameAndLiveTitles(unittest.TestCase):
         )
 
 
+@unittest.skipUnless(NODE, "node is not installed")
+class TerminalTitleIsALastResort(unittest.TestCase):
+    """The terminal title is written by whatever runs in the terminal (often a personal title script), so it names an
+    agent only when the agent has no session record at all, and only when it reads like a title."""
+
+    def test_agent_with_a_session_record_is_never_named_from_the_terminal_title(self):
+        # A session record without a title yet: the program's name, not the terminal title.
+        self.assertEqual(
+            label({"title": "🛠️ Refactor Engine", "program": CLAUDE}, {"hasSession": True}),
+            "Claude Code",
+        )
+        self.assertEqual(
+            label({"title": "🛠️ Refactor Engine", "program": CLAUDE}, {"hasSession": True, "sessionTitle": "feed"}),
+            "feed",
+        )
+        # No session record: the terminal title is still the fallback.
+        self.assertEqual(label({"title": "🛠️ Refactor Engine", "program": CLAUDE}, {"hasSession": False}), "Refactor Engine")
+        self.assertEqual(label({"title": "🛠️ Refactor Engine", "program": CLAUDE}), "Refactor Engine")
+
+    def test_titles_that_do_not_read_like_a_title_are_not_telling(self):
+        for raw in ("🟢 0: 0", "0", "12:30", "a: b", "someone: /fixture/u", "bash in ~/git", "run C:\\tmp"):
+            with self.subTest(raw=raw):
+                self.assertEqual(label({"title": raw, "program": CLAUDE}), "Claude Code")
+                self.assertEqual(run_node(f'return N.tellingTitle({json.dumps(raw)}, null);'), "")
+
+    def test_live_title_helper_respects_the_session_record(self):
+        got = run_node("""
+            const t = { title: "🛠️ Execute Migration", program: { name: "Claude Code", key: "claude", agent: true } };
+            return [N.liveTitle(t, false), N.liveTitle(t, true), N.liveTitle({ title: "🟢 0: 0" }, false), N.liveTitle(null, false)];
+        """)
+        self.assertEqual(got, ["Execute Migration", "", "", ""])
+
+    def test_tab_display_name_skips_the_terminal_title_when_a_session_record_exists(self):
+        got = run_node("""
+            const agent = { title: "🟢 someone: Work", program: { name: "Claude Code", key: "claude", agent: true } };
+            return [
+                N.tabDisplayName({ named: false, name: "1" }, agent, { hasSession: true }),
+                N.tabDisplayName({ named: false, name: "1" }, agent, {}),
+            ];
+        """)
+        self.assertEqual(got, ["Claude Code", "someone: Work"])
+
+    def test_panels_do_not_read_raw_terminal_titles_for_child_labels(self):
+        for rel in (("ob-outline", "main.js"), ("ob-graph", "main.js"), ("ob-switcher", "main.js")):
+            with self.subTest(rel=rel):
+                with open(os.path.join(ROOT, "mods", *rel), encoding="utf-8") as f:
+                    src = f.read()
+                self.assertIn("liveTitleOf(", src)
+                for raw in ("|| k?.title", "|| k.title", "|| t.title"):
+                    self.assertNotIn(raw, src)
+
+
 if __name__ == "__main__":
     unittest.main()

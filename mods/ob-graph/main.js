@@ -29,7 +29,7 @@ import { View, div, PathBuilder } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { props, run, nextCommand, settings, machines, spaces, panes, agents, shared, setShared, focused, exec, readTextFile, appHome, home as userHome, notify } from "herdr";
 import {
-  S, tc, alpha, icon, iconButton, feed, machineLabel, machineOf, tabLabel, paneLabelOf,
+  S, tc, alpha, icon, iconButton, feed, machineLabel, machineOf, tabLabel, paneLabelOf, liveTitleOf,
   takeFocus, openMenu, openView, reveal, isBookmarked, toggleBookmark, emptyState, placedTerminals, mainAgents,
   normHidden, isMachineHidden, isSpaceHidden, isTabHidden, getHidden,
   terminalsByAddress, effectiveStatus, spaceAttention, getDismissed,
@@ -198,7 +198,7 @@ export default class Graph extends View {
     for (const k of hcChildren(null)) {
       // An hc child is active by the status hc reports (working, blocked); no status, or an idle or done one, is not.
       const st = typeof k.status === "string" ? k.status : k.status?.state ?? null;
-      sub(`h:${k.address}`, "h", k.name || k.title || k.address, st, activeStatus(st) != null, k.parent, machineOf(k.address), { address: k.address });
+      sub(`h:${k.address}`, "h", k.name || liveTitleOf(k) || k.address, st, activeStatus(st) != null, k.parent, machineOf(k.address), { address: k.address });
     }
     // A sub-agent is drawn when its parent is: a machine in the graph, or a sub-agent that is drawn.
     const placed = placeSubs(subs, paneOf), drawn = new Set();

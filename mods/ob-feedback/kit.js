@@ -17,7 +17,7 @@ export const LAYOUT = "vaultr";
 export { placedTerminals, mainAgents } from "./agents.js";
 
 // Pure pane naming (kit/names.js): paneLabel(pane, ctx), shortFolder(folder, home), tabDisplayName(tab, lead, ctx).
-import { paneLabel, cleanTitle, tabDisplayName } from "./names.js";
+import { paneLabel, cleanTitle, tabDisplayName, liveTitle } from "./names.js";
 export { paneLabel, shortFolder, paneSecondary, cleanTitle, tellingTitle, tabDisplayName } from "./names.js";
 
 // The one fuzzy matcher (kit/fuzzy.js, fzf-style): fuzzy(q, text) -> { score, hits } | null, matchQuery for spans.
@@ -684,6 +684,7 @@ export function tabLabel(tab, ps) {
   if (!lead) return tab.name ?? "";
   return tabDisplayName(tab, lead, {
     sessionTitle: lead.terminal ? sessionTitleOf(lead.terminal) : null,
+    hasSession: hasSessionOf(lead.terminal),
     folder: lead.cwd,
     home: home(),
     panelName: lead.mod ? VIEWS[lead.mod]?.title ?? null : null,
@@ -695,11 +696,22 @@ export function sessionTitleOf(address) {
   const named = provider.session(address)?.title;
   return typeof named === "string" && named.trim() ? named.trim() : null;
 }
+// Whether the feed holds a session record for the agent in this terminal (a session or a transcript, titled or not).
+export function hasSessionOf(address) {
+  const s = address ? provider.session(address) : null;
+  return Boolean(s && (s.session || s.transcript));
+}
+// A terminal's own title as a name of last resort (kit/names.js liveTitle): "" when the agent has a session record
+// or the title does not read like one. t: a pane ({ terminal }) or a terminal ({ address }).
+export function liveTitleOf(t) {
+  return liveTitle(t, hasSessionOf(t?.terminal ?? t?.address ?? null));
+}
 // A pane's label (kit/names.js paneLabel): an agent by its session title, a shell by its folder, a mod by its panel's
 // name. tabName: the tab's own name, so the pane does not repeat it.
 export function paneLabelOf(p, tabName = "") {
   return paneLabel(p, {
-    sessionTitle: p?.terminal ? sessionTitleOf(p.terminal) : null, folder: p?.cwd, home: home(),
+    sessionTitle: p?.terminal ? sessionTitleOf(p.terminal) : null, hasSession: hasSessionOf(p?.terminal),
+    folder: p?.cwd, home: home(),
     panelName: p?.mod ? VIEWS[p.mod]?.title ?? null : null, tabName,
   });
 }

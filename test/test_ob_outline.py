@@ -1067,6 +1067,7 @@ def run_outline_panel(body, state):
             "export const kbd = () => null;\n"
             "export const feedLine = () => null;\n"
             "export const paneLabelOf = (p) => p?.title ?? '';\n"
+            "export const liveTitleOf = (t) => t?.title ?? '';\n"
             "export const tabLabel = (t) => t?.name ?? '';\n"
             "export const cleanTitle = (s) => String(s ?? '').trim();\n"
             "export const sessionTitleOf = (a) => S_DATA.sessionTitles?.[a] ?? null;\n"

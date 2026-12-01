@@ -101,7 +101,7 @@ class PanelNames(unittest.TestCase):
                 self.assertIn("Outline", src)
 
 
-def run_main(body, titles=None):
+def run_main(body, titles=None, records=None):
     """Import a copy of ob-agents/main.js in node with gpui/herdr stubbed and kit.js providing real cleanTitle plus
     sessionTitleOf backed by `titles` ({address: title})."""
     folder = tempfile.mkdtemp(prefix="ob-agents-main-")
@@ -135,6 +135,8 @@ def run_main(body, titles=None):
             + "".join(f"export const {n} = () => null;\n" for n in kit_stubs)
             + f"const TITLES = {json.dumps(titles or {})};\n"
             + "export const sessionTitleOf = (addr) => TITLES[addr] ?? null;\n"
+            + f"const RECORDS = {json.dumps(records or [])};\n"
+            + "export const hasSessionOf = (addr) => RECORDS.includes(addr);\n"
             + "export const paneLabelOf = (p, tabName = '') => paneLabel(p, { sessionTitle: p?.terminal ? sessionTitleOf(p.terminal) : null, folder: p?.cwd, tabName });\n",
             encoding="utf-8",
         )
@@ -160,6 +162,12 @@ class LeadPaneSessionTitles(unittest.TestCase):
             {"t3c": "✦ Audit Session Sync", "t3d": "✳ Stack Rebuild"},
         )
         self.assertEqual(got, ["Audit Session Sync", "Stack Rebuild", "release-prep"])
+
+    def test_terminal_title_is_ignored_when_the_agent_has_a_session_record(self):
+        body = ('const lead = { terminal: "t9", title: "🟢 someone: Work", program: { name: "Claude Code", key: "claude", agent: true } };'
+                'return M.title({ named: false, name: "1" }, lead);')
+        self.assertEqual(run_main(body, {}, ["t9"]), "Claude Code")
+        self.assertEqual(run_main(body, {}, []), "someone: Work")
 
     def test_live_title_fallback_cleans_leading_symbols_and_wiring_imports_cleanTitle(self):
         got = run_main(

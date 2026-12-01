@@ -487,7 +487,7 @@ class OverlayKeyContext(unittest.TestCase):
             )
             kit_fns = [
                 "tc", "alpha", "icon", "programIcon", "avatar", "statusMark", "fuzzy", "highlight",
-                "machineLabel", "tabLabel", "paneLabelOf", "feed", "bookmarks", "findNode", "current", "chordParts",
+                "machineLabel", "tabLabel", "paneLabelOf", "liveTitleOf", "feed", "bookmarks", "findNode", "current", "chordParts",
                 "kbd", "sessionTitleOf", "normHidden", "isSpaceHidden", "isTabHidden", "patchHidden",
                 "updateHidden", "getHidden", "parentAddrOf",
                 "terminalsByAddress", "tabAttention", "spaceAttention", "getDismissed",
@@ -776,7 +776,7 @@ class SessionsModeAndFullSearch(unittest.TestCase):
             )
             kit_fns = [
                 "tc", "alpha", "icon", "programIcon", "avatar", "statusMark", "fuzzy", "highlight",
-                "machineLabel", "tabLabel", "paneLabelOf", "feed", "bookmarks", "findNode", "current", "chordParts",
+                "machineLabel", "tabLabel", "paneLabelOf", "liveTitleOf", "feed", "bookmarks", "findNode", "current", "chordParts",
                 "kbd", "sessionTitleOf", "normHidden", "isSpaceHidden", "isTabHidden", "patchHidden",
                 "updateHidden", "getHidden", "parentAddrOf",
                 "terminalsByAddress", "tabAttention", "spaceAttention", "getDismissed",

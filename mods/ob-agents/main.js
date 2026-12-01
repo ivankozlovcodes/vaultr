@@ -19,7 +19,7 @@ import {
 import {
   S, icon, programIcon, iconButton, treeRow, sectionHeader, emptyState, openMenu, statusMark,
   needsYou, normStatus, takeFocus, machineOf, isBookmarked, toggleBookmark, mainAgents, placedTerminals,
-  cleanTitle, sessionTitleOf, tabDisplayName, paneLabelOf,
+  cleanTitle, sessionTitleOf, hasSessionOf, tabDisplayName, paneLabelOf,
   normHidden, isMachineHidden, isSpaceHidden, isTabHidden, getHidden,
   agentAttention, effectiveStatus, attentionRank, attentionCounts, isNeedsYou, isDismissed, dismissStamp, getDismissed, setDismissed,
   pruneDismissedNow, terminalsByAddress,
@@ -52,12 +52,13 @@ function leadPanes(all) {
   }
   return leads;
 }
-// One shared naming rule (kit/names.js): manual pane.name -> manual tab rename -> sessionTitle -> telling live title -> program.
+// One shared naming rule (kit/names.js): manual pane.name -> manual tab rename -> sessionTitle -> telling live title
+// (only when the agent has no session record) -> program.
 function title(tab, l) {
   if (typeof l?.name === "string" && l.name.trim()) return l.name.trim();
   const addr = l?.terminal ?? l?.address ?? null;
   const sess = addr ? sessionTitleOf(addr) : null;
-  return tabDisplayName(tab, l, { sessionTitle: sess, folder: l?.cwd });
+  return tabDisplayName(tab, l, { sessionTitle: sess, hasSession: hasSessionOf(addr), folder: l?.cwd });
 }
 
 export default class Agents extends View {

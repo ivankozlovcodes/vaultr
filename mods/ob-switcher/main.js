@@ -19,7 +19,7 @@ import {
   window as appWindow,
 } from "herdr";
 import {
-  S, tc, alpha, icon, programIcon, avatar, statusMark, highlight, machineLabel, tabLabel, paneLabelOf,
+  S, tc, alpha, icon, programIcon, avatar, statusMark, highlight, machineLabel, tabLabel, paneLabelOf, liveTitleOf,
   provider, bookmarks, VIEWS, findNode, current, chordParts, kbd,
   normHidden, isSpaceHidden, isTabHidden, patchHidden, updateHidden, getHidden, parentAddrOf,
   terminalsByAddress, tabAttention, spaceAttention, getDismissed,
@@ -245,7 +245,7 @@ export default class Switcher extends View {
       const parentAddr = parentAddrOf(t);
       if (!parentAddr || parentAddr === t?.address || t.state !== "live") continue;
       items.push({
-        key: `child:${t.address}`, kind: "child", label: t.name || t.program?.name || t.title || t.address,
+        key: `child:${t.address}`, kind: "child", label: t.name || t.program?.name || liveTitleOf(t) || t.address,
         context: `subagent of ${parentText(parentAddr)}`, words: `subagent ${t.program?.name ?? ""}`,
         status: t.status ?? null, terminal: t.address, bookmarked: isBm("terminal", t.address),
         lead: () => programIcon(t.program, S.icon), go: () => run("terminal.peek", { terminal: t.address }),

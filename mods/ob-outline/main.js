@@ -23,7 +23,7 @@ import { props, run, nextCommand, settings, exec, hc, machines, spaces, panes, l
 import {
   S, tc, alpha, icon, iconButton, badge, statusMark, normStatus, sectionHeader, treeRow, emptyState, openMenu,
   programIcon, feed, provider, machineLabel, machineOf, ago, dur, fmtTokens, fmtCost, takeFocus,
-  isBookmarked, toggleBookmark, isShown, base, stop, kbd, feedLine, paneLabelOf, tabLabel, cleanTitle,
+  isBookmarked, toggleBookmark, isShown, base, stop, kbd, feedLine, paneLabelOf, tabLabel, cleanTitle, liveTitleOf,
   sessionTitleOf, tilde,
 } from "./kit.js";
 import {
@@ -185,7 +185,7 @@ class Panel {
   }
 
   childTitle(k) {
-    const raw = k?.name || (k?.address ? sessionTitleOf(k.address) : null) || k?.title;
+    const raw = k?.name || (k?.address ? sessionTitleOf(k.address) : null) || liveTitleOf(k);
     return cleanTitle(raw) || k?.program?.name || k?.address || "terminal";
   }
 

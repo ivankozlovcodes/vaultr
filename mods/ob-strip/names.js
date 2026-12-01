@@ -8,8 +8,9 @@
 //
 // paneLabel(pane, ctx): pane = { kind?, program?: { name, agent?, shell? }, title?, cwd?, mod? }, where kind is
 //   "agent" | "shell" | "mod" | "program" (worked out from program, ctx.sessionTitle, and mod when absent).
-//   ctx = { sessionTitle?, folder?, home?, panelName?, tabName? }: the agent's session title (feed terms name, or the
-//   agent's title), the folder (else the pane's cwd), the home directory, the mod's panel name, the tab's name.
+//   ctx = { sessionTitle?, hasSession?, folder?, home?, panelName?, tabName? }: the agent's session title (feed terms
+//   name, or the agent's title), whether the agent has a session record (then its terminal title is never used), the
+//   folder (else the pane's cwd), the home directory, the mod's panel name, the tab's name.
 
 const LONG_FOLDER = 24;   // characters: a longer folder keeps only its last two parts
 
@@ -21,16 +22,24 @@ export function cleanTitle(s) {
   return /^[~/]/.test(out) || /[\p{L}\p{N}]/u.test(out) ? out : "";
 }
 
-// Meaningful terminal title: non-empty, not a bare path, not user@host, and not just the program's own name/key.
+// Meaningful terminal title: has a word (two letters in a row; "0: 0" and "12:30" have none), holds no path
+// (a part that starts with ~, / or a drive letter), is not user@host, and is not just the program's own name/key.
 export function tellingTitle(title, program) {
   const live = cleanTitle(title);
   if (!live) return "";
   const prog = String(program?.name ?? "").trim();
   const key = String(program?.key ?? "").trim().toLowerCase();
-  if (/^[~/]|^[A-Za-z]:\\/.test(live) || live.includes("@")) return "";
+  if (!/\p{L}{2}/u.test(live)) return "";
+  if (/(^|\s)(~|\/|[A-Za-z]:\\)/.test(live) || live.includes("@")) return "";
   if (prog && live === prog) return "";
   if (key && live.toLowerCase() === key) return "";
   return live;
+}
+
+// The terminal title as a name of last resort. Whatever runs in the terminal writes it (often a personal title
+// script), so it counts only when the agent has no session record at all (hasSession false) and it is telling.
+export function liveTitle(term, hasSession) {
+  return hasSession ? "" : tellingTitle(term?.title, term?.program);
 }
 
 // The folder as people write it: home as "~", and a long path cut to its last two parts ("…/2 Projects/vaultr").
@@ -71,7 +80,7 @@ export function paneLabel(pane = {}, ctx = {}) {
   if (manual) return manual;
   const prog = p.program?.name ?? "";
   const folder = shortFolder(c.folder ?? p.cwd, c.home);
-  const live = tellingTitle(p.title, p.program);
+  const live = liveTitle(p, Boolean(c.hasSession));
   let candidates;
   switch (kindOf(p, c)) {
     case "agent": candidates = [cleanTitle(c.sessionTitle), live, prog, folder]; break;
@@ -86,7 +95,8 @@ export function paneLabel(pane = {}, ctx = {}) {
 }
 
 // One naming rule for tabs (and single-agent sessions): respect manual tab rename (unless auto-named after the
-// lead program), otherwise derive from the lead pane via paneLabel (manual pane.name -> sessionTitle -> live title -> program -> folder).
+// lead program), otherwise derive from the lead pane via paneLabel (manual pane.name -> sessionTitle -> live title
+// when there is no session record -> program -> folder).
 export function tabDisplayName(tab, lead, ctx = {}) {
   const t = tab ?? {};
   const manual = t.named && typeof t.name === "string" ? t.name.trim() : "";
