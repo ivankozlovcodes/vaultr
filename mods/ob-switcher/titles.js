@@ -1,11 +1,14 @@
-// The session titles a tab holds, for the quick switcher's search: the titles of the agents and terminals in its
-// panes (agent session titles, terminal titles) and the session names the provider facade knows for them.
+// The session titles a tab holds, for the quick switcher's search: the session names the provider facade knows for
+// the agents in its panes, manual names, and terminal titles. An agent's terminal title is written by whatever runs
+// in the terminal, so it counts only when the agent has no session record and the title reads like one (kit/names.js
+// liveTitle); another program's terminal title (a shell's folder) always counts.
 // Pure functions (no Herdr or gpui imports, so test/ runs them under node).
 
-import { cleanTitle } from "./names.js";
+import { cleanTitle, liveTitle } from "./names.js";
 
 // tabOf: Map terminal address -> tab id (the panes that show a terminal). agents: agents(). terminals: terminals().
-// sessions: provider.sessions() rows [{ address, title }]. panes: panes() (optional, for manual pane names).
+// sessions: provider.sessions() rows [{ address, title, session, transcript }]. panes: panes() (optional, for manual
+// pane names).
 // -> Map tab id -> [title, ...] (trimmed, no repeats).
 export function sessionTitles(tabOf, { agents = [], terminals = [], sessions = [], panes = [] } = {}) {
   const out = new Map();
@@ -18,8 +21,12 @@ export function sessionTitles(tabOf, { agents = [], terminals = [], sessions = [
   };
   const note = (address, title) => noteTab(tabOf.get(address), title);
   for (const p of panes ?? []) noteTab(p?.tab, p?.name);
-  for (const a of agents ?? []) note(a?.address, a?.title);
-  for (const t of terminals ?? []) { note(t?.address, t?.title); note(t?.address, t?.name); }
+  const recorded = new Set((sessions ?? []).filter((s) => s?.session || s?.transcript).map((s) => s.address));
+  for (const a of agents ?? []) note(a?.address, liveTitle(a, recorded.has(a?.address)));
+  for (const t of terminals ?? []) {
+    note(t?.address, t?.program?.agent ? liveTitle(t, recorded.has(t?.address)) : t?.title);
+    note(t?.address, t?.name);
+  }
   for (const s of sessions ?? []) note(s?.address, s?.title ?? s?.name);
   return out;
 }

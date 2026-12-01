@@ -390,6 +390,21 @@ class SessionTitles(unittest.TestCase):
                        '}).get("tab-1");')
         self.assertEqual(r, ["herdr-trials", "~/git/vaultr"])
 
+    def test_terminal_titles_of_agents_are_searchable_only_as_a_last_resort(self):
+        # With a session record, only the session's title counts; without one, only a title that reads like one.
+        r = run_titles('const tabOf = new Map([["t-1", "tab-1"], ["t-2", "tab-2"], ["t-3", "tab-3"], ["t-4", "tab-4"]]);'
+                       'const prog = { name: "Claude Code", key: "claude", agent: true };'
+                       'const m = T.sessionTitles(tabOf, {'
+                       '  agents: [{ address: "t-1", title: "🟢 someone: Work" }, { address: "t-2", title: "🟢 0: 0" }],'
+                       '  terminals: [{ address: "t-1", title: "🟢 someone: Work", program: prog },'
+                       '              { address: "t-2", title: "🟢 0: 0", program: prog },'
+                       '              { address: "t-3", title: "🟢 someone: /fixture/u", program: prog },'
+                       '              { address: "t-4", title: "🛠️ Refactor Engine", program: prog }],'
+                       '  sessions: [{ address: "t-1", title: "Billing Migration", session: "abc" }],'
+                       '});'
+                       'return ["tab-1", "tab-2", "tab-3", "tab-4"].map((t) => m.get(t) ?? []);')
+        self.assertEqual(r, [["Billing Migration"], [], [], ["Refactor Engine"]])
+
     def test_bestTitle_returns_the_matching_title(self):
         r = run_titles('return T.bestTitle("herdr-trials", ["Claude Code", "herdr-trials"], SUB);')
         self.assertEqual(r["title"], "herdr-trials")
