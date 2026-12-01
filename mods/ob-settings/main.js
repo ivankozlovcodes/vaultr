@@ -80,6 +80,7 @@ export default class Settings extends View {
     cx.bind_keys([
       { keystroke: "escape", action: "ob_settings.escape", context: "ObSettings" },
     ]);
+    hotkeys.bindCapture?.(cx);
   }
 
   escape(cx) {

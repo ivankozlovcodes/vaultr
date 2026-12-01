@@ -24,7 +24,7 @@ import { v_flex, h_flex, InputState, Input, ScrollHandle, Scrollbar } from "gpui
 import { keys, appHome, readTextFile, writeTextFile, shared, setShared, settings, window as appWindow } from "herdr";
 import { S, tc, alpha, icon, iconButton, chordParts, openMenu, tilde } from "./kit.js";
 import { menuAnchor } from "./menu_anchor.js";
-import { parseKeys, applyEdit, moveKey, effectivePairs, canon, writeForm, captureKeystroke, boundElsewhere, DEFAULT_SCOPE, scopeInfo, scopeWarning, listedIn, panelOnlyTag } from "./keysfile.js";
+import { parseKeys, applyEdit, moveKey, effectivePairs, canon, writeForm, captureKeystroke, captureBindings, boundElsewhere, DEFAULT_SCOPE, scopeInfo, scopeWarning, listedIn, panelOnlyTag } from "./keysfile.js";
 import { registry, GROUPS, LAYOUT_SCOPE, SESSIONS_SCOPE, defaultsIn, chainOf, scopeTitle, scopeShort, scopeWhere, titleFor } from "./registry.js";
 
 const FIXED_SCOPES = [LAYOUT_SCOPE, "global", "terminal", SESSIONS_SCOPE];
@@ -56,6 +56,25 @@ function splitAt(arg) {
   return i < 0 ? [arg, ""] : [arg.slice(0, i), arg.slice(i + 1)];
 }
 const label = (chord) => String(chord ?? "").split(/\s+/).map((s) => chordParts(s).join(" + ")).join(", ");
+// A modifier as this platform's keyboard names it ("cmd" is ⌘ on macOS, Super elsewhere).
+const modName = (word) => chordParts(word)[0] ?? word;
+// The key context the Hotkeys tab declares only while a row waits for keys (see keysfile.js captureBindings).
+const CAPTURE_CONTEXT = "ObSettingsCapture";
+function boundChords() {
+  let all = [];
+  try { all = keys() ?? []; } catch { all = []; }
+  return captureBindings(all, CAPTURE_CONTEXT);
+}
+// Bind every chord Herdr holds under the capture context (ob-settings calls this when it opens and again each time
+// keys() changes). One bad chord must not lose the rest, so a rejected list is bound one chord at a time.
+export function bindCapture(cx) {
+  if (typeof cx?.bind_keys !== "function") return;
+  const list = boundChords();
+  if (!list.length) return;
+  try { cx.bind_keys(list); } catch {
+    for (const b of list) { try { cx.bind_keys([b]); } catch { /* a chord the keymap rejects stays with its command */ } }
+  }
+}
 const ls = (k, d) => { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch { return d; } };
 const lsSet = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* storage unavailable */ } };
 async function readSafe(path) { try { return await readTextFile(path); } catch { return null; } }
@@ -294,7 +313,7 @@ class Hotkeys {
       const key = form.endsWith("--") ? "-" : parts[parts.length - 1];
       const strong = parts.slice(0, -1).some((m) => ["ctrl", "alt", "cmd", "super", "win", "fn"].includes(m));
       if (!strong && !/^f\d+$/.test(key)) {
-        this.banner = { level: "warn", text: `${label(form)} alone would stop typing it in terminals. Hold Ctrl, Alt or Super with it.` };
+        this.banner = { level: "warn", text: `${label(form)} alone would stop typing it in terminals. Hold ${modName("ctrl")}, ${modName("alt")} or ${modName("cmd")} with it.` };
         return;
       }
     }
@@ -482,10 +501,18 @@ class Hotkeys {
       this.keysSig = sig;
       if (!first && !this.busy) cx.timer.after(0, (cx) => { cx.spawn(async (cx) => { await this.load(); cx.notify(); }); });
     }
-    return v_flex().id("hk-body").flex_1().min_h(0).track_focus(this.handle).text_color(t.foreground)
+    let root = v_flex().id("hk-body").flex_1().min_h(0).track_focus(this.handle).text_color(t.foreground)
       .on_size_change((s, cx) => { const w = s.width / (settings().zoom || 1); if (Math.abs(w - this.width) > 1) { this.width = w; cx.notify(); } })
       .on_key_down((e, cx) => this.onKey(e, cx))
-      .on_modifiers_changed((e, cx) => { if (this.capture) { this.liveMods = e.modifiers; cx.notify(); } })
+      .on_modifiers_changed((e, cx) => { if (this.capture) { this.liveMods = e.modifiers; cx.notify(); } });
+    if (this.capture) {
+      // A chord some command already uses arrives here as an action, not as a key press.
+      root = root.key_context(CAPTURE_CONTEXT);
+      for (const b of boundChords()) {
+        root = root.on_action(b.action, (_e, cx) => { cx.stop_propagation(); this.press(b.keystroke, cx); cx.notify(); });
+      }
+    }
+    return root
       .child(this.subnav(t))
       .child(this.section === "hotkeys" ? this.hotkeysTab(t) : this.layoutTab(t));
   }
@@ -710,7 +737,7 @@ class Hotkeys {
 
   captureChip(t) {
     const m = this.liveMods;
-    const held = m ? [m.control && "Ctrl", m.alt && "Alt", m.shift && "Shift", m.platform && "Super"].filter(Boolean) : [];
+    const held = m ? [m.control && modName("ctrl"), m.alt && modName("alt"), m.shift && modName("shift"), m.platform && modName("cmd")].filter(Boolean) : [];
     return h_flex().id("hk-capture").flex_none().h(22).px(8).gap(6).rounded(5).items_center()
       .border_1().border_color(alpha(t.accent, 0.9)).bg(alpha(t.accent, 0.12)).text_size(S.textXs).font_medium().text_color(t.accent)
       .tooltip("Esc cancels · Backspace clears this command's keys")

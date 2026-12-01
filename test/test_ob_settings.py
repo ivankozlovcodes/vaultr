@@ -411,6 +411,52 @@ class MacChordCapture(unittest.TestCase):
             self.assertEqual(keysfile_js("return m.captureKeystroke(A.e);", {"e": event}), want)
 
 
+class CaptureOfBoundChords(unittest.TestCase):
+    """A chord that already runs a command must still reach the key capture: while a row waits for keys, every bound
+    chord is bound again under the capture's own key context, so the app hands it to the capture, not to its command."""
+
+    KEYS = [
+        {"section": "global", "keys": "cmd-shift-s", "action": "mod.open:other"},
+        {"section": "layout:vaultr", "keys": "cmd-b", "action": "layout.toggle:ob-left"},
+        {"section": "terminal", "keys": "cmd-b", "action": "x"},
+        {"section": "global", "keys": "ctrl-k ctrl-s", "action": "y"},
+        {"section": "global", "keys": "escape", "action": "z"},
+        {"section": "global", "keys": "backspace", "action": "z"},
+        {"section": "global", "keys": "ctrl--", "action": "zoom.out"},
+        {"section": "global", "keys": "", "action": "nothing"},
+    ]
+
+    def test_every_bound_single_chord_is_listed_once_and_plain_escape_and_backspace_are_left_out(self):
+        got = keysfile_js("return m.captureBindings(A.keys, 'Ctx');", {"keys": self.KEYS})
+        self.assertEqual([b["keystroke"] for b in got], ["cmd-shift-s", "cmd-b", "ctrl--"])
+        self.assertTrue(all(b["context"] == "Ctx" for b in got))
+
+    def test_action_names_are_plain_stable_and_differ_per_chord(self):
+        got = keysfile_js("return [m.captureAction('cmd-shift-s'), m.captureAction('cmd-shift-s'), m.captureAction('cmd-b'),"
+                          " m.captureAction('ctrl--'), m.captureAction('ctrl-_')];", {})
+        self.assertEqual(got[0], got[1])
+        self.assertEqual(len(set(got)), 4)
+        for name in got:
+            self.assertRegex(name, r"^ob_settings\.capture_[a-z0-9_]+$")
+
+    def test_hotkeys_binds_them_under_the_capture_context_and_only_listens_while_capturing(self):
+        with open(os.path.join(ROOT, "mods", "ob-settings", "hotkeys.js"), encoding="utf-8") as f:
+            src = f.read()
+        self.assertIn("captureBindings(", src)
+        self.assertIn("key_context(CAPTURE_CONTEXT)", src)
+        self.assertIn("export function bindCapture(", src)
+        with open(os.path.join(ROOT, "mods", "ob-settings", "main.js"), encoding="utf-8") as f:
+            main = f.read()
+        self.assertIn("hotkeys.bindCapture?.(cx)", main)
+
+    def test_the_platform_key_is_named_for_the_platform_not_always_super(self):
+        with open(os.path.join(ROOT, "mods", "ob-settings", "hotkeys.js"), encoding="utf-8") as f:
+            src = f.read()
+        self.assertNotIn('"Super"', src)
+        self.assertNotIn("or Super", src)
+        self.assertIn('modName("cmd")', src)
+
+
 class HotkeysCaching(unittest.TestCase):
     def test_effectivePairs_memoizes_by_array_identity_avoiding_repeat_scans(self):
         out = keysfile_js("""

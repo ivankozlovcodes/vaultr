@@ -103,6 +103,29 @@ export function writeForm(chord) {
   return out.join(" ");
 }
 
+// The action a captured chord dispatches: a plain name made from the chord itself (letters and digits kept, any other
+// character as _<code>_), so the same chord always gets the same name and two chords never share one.
+export function captureAction(chord) {
+  const safe = String(chord ?? "").toLowerCase().replace(/[^a-z0-9]/g, (c) => `_${c.codePointAt(0).toString(36)}_`);
+  return `ob_settings.capture_${safe}`;
+}
+
+// The bindings that let the key capture take a chord some command already uses. The app runs a bound chord before
+// a mod's on_key_down sees it, so while a row waits for keys each bound chord is bound again under the capture's
+// key context (a deeper context wins). all: keys() rows [{ keys, action }]. Chords of two strokes, an empty one,
+// and plain Escape and Backspace (the capture's own cancel and clear) are left out. -> [{ keystroke, action, context }].
+export function captureBindings(all, context) {
+  const out = [];
+  const seen = new Set();
+  for (const k of all ?? []) {
+    const chord = typeof k?.keys === "string" ? k.keys.trim() : "";
+    if (!chord || /\s/.test(chord) || chord === "escape" || chord === "backspace" || seen.has(chord)) continue;
+    seen.add(chord);
+    out.push({ keystroke: chord, action: captureAction(chord), context });
+  }
+  return out;
+}
+
 // Translate a GPUI on_key_down event into "escape" (cancel), "backspace" (clear), or the chord string.
 export function captureKeystroke(e) {
   const m = e?.modifiers;
