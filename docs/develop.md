@@ -74,6 +74,80 @@ PYTHONDONTWRITEBYTECODE=1 python3 -W error::ResourceWarning -m unittest discover
 app_dir="$(mktemp -d)" && HERDR_APP_HOME="$app_dir" ./install.sh && HERDR_APP_HOME="$app_dir" ./install.sh --uninstall && rm -rf "$app_dir"
 ```
 
+## End-to-end tests
+
+`test/e2e/` drives a real Herdr window with injected keys and clicks and checks what really happened: the text of
+`keys.json`, what the app reports for `keys()`, which overlays are open, which layout nodes are hidden, how many tabs
+there are. Unit tests cannot see a chord that the app runs before a mod gets the key press; these can.
+
+The tests need a driver: a command that starts a throwaway Herdr window with this repo installed and injects input
+into it. None ships with the repo. Without one every e2e test skips, so the full test suite stays fast and green.
+
+```bash
+# The quick path: run it after every change to the Hotkeys tab (under 3 minutes, one app start)
+VAULTR_E2E_DRIVER=<driver> python3 -m unittest discover -s test/e2e -t test -p 'quick_*.py'
+
+# One scenario
+VAULTR_E2E_DRIVER=<driver> python3 -m unittest discover -s test/e2e -t test -p 'quick_*.py' -k test_unbound_chord
+```
+
+- `VAULTR_E2E_DRIVER`: the driver command (split like a shell line). `VAULTR_E2E_INSTANCE`: the name passed as
+  `--instance` (default `vaultr-e2e`). `VAULTR_E2E_START_ARGS`: extra arguments for `start`.
+  `VAULTR_E2E_ARTIFACTS`: where a failing test saves a screenshot, `keys.json`, the log and `status`.
+- The suite never reads or writes your own Herdr folder: the driver makes a new app home on every `start`, and the
+  tests edit only files inside it.
+
+### The driver contract
+
+Every verb takes `--instance <name>`. Output is on stdout.
+
+| Verb | Does | Prints |
+|---|---|---|
+| `start --repo <dir> --copy` | makes a new app home, runs `<dir>/install.sh` into it, opens the window | one JSON object: `app_home` (required), `app_log`, `fake_home` |
+| `stop` | closes the window, removes everything `start` made | |
+| `status` | | JSON: `errors`, `error_files`, `app_status` (`overlays`, `zoom`, `layout`, `space`, `tab`, `focused_pane`) |
+| `do <command> [args]` | runs an app or mod command, as `herdr-app do` | the command's JSON |
+| `ls` | | the app's spaces, tabs and terminals, as `herdr-app ls` |
+| `key <combo>` | presses a chord: `ctrl`, `alt`, `shift`, `super` and one key (an X keysym name), joined by `+` | |
+| `type <text>` | types text | |
+| `click <x> <y>`, `rclick`, `move` | pointer events at window pixels | |
+| `drag <x1> <y1> <x2> <y2>`, `scroll <x> <y> up\|down <ticks>` | | |
+| `shot <file.png>` | saves the window | |
+| `logs --lines <n>` | used only when `start` gave no `app_log` | the app's log (`0`: all of it) |
+| `hc <args>` | the terminal core's command line inside the sandbox | |
+
+On Linux a driver can be built from a nested X server (`Xvfb` or `Xephyr`), `herdr-app` started with its own
+`HOME`, `HERDR_APP_HOME` and `HC_SESSION`, and XTEST for input.
+
+### How the tests see and click
+
+- **Facts, not pixels.** `harness.py` reads `keys.json`, `layouts/.state/vaultr.json` and `shared.json` from the app
+  home, asks `status` and `ls`, and reads what the mods log through their test hooks. A screenshot is saved as
+  evidence when a test fails; it is never compared.
+- **Where a control is.** The app cannot report element bounds. `kit.js` has `mark(el, id)`: while a mod's
+  `locate:on` command is set, each marked element notes its box on every pointer move, and `where:<id>` logs it.
+  `App.where(mod, id)` moves the pointer and asks; `App.click_id` clicks the middle of the box. It follows a row
+  wherever it moves, at any window size. A mod opts in by passing its commands to `locateCommand()` and wrapping
+  its elements that have ids in `mark()` (`ob-settings` and `ob-menu` do). Off by default: no listener is added.
+- **What the Hotkeys tab shows.** `ob-settings.state[:<action>]` logs the scope, filter, listed rows and footer, and
+  one row's keys, warnings and buttons, from the same row model the view draws. `ob-settings.dump:*` logs `keys()`.
+- **What a key press did.** `Effects.of(chord)` presses the chord and returns what changed: `left`, `right` (a side
+  column toggled), `switcher`, `settings` (an overlay opened), `tab+`, `tab-`, `pane+`, `zoom+`, `zoom-`.
+
+### Adding a scenario
+
+1. Pick the file: `quick_*.py` for something that has broken before and must be checked after every change (keep
+   the whole quick path under 3 minutes); `test_*.py` in `test/e2e/` for the rest.
+2. Subclass `HotkeysCase` (`hotkeys.py`): each test starts from the fixture `keys.json` (`fixture_keys()`: the
+   `global` and `terminal` keys of `fixtures/base-keys.json` plus `keys/vaultr-keys.json`), with the dialog open on
+   Hotkeys. Use the page object (`self.hk.add_key`, `remove`, `restore`, `scope`, `filter`, ...): it clicks the
+   real controls and presses real keys.
+3. Check every edit three ways: `self.edited(removed=[...], added=[...])` (the file changed by exactly these
+   lines), `self.hk.row(action)` (the dialog shows it without reopening), and `self.assertEffect(chord, {...})`
+   with the dialog closed (the app obeys).
+4. Write the docstring as `scenario | what is asserted`. A scenario that fails is a product bug: fix the product,
+   do not loosen the assertion.
+
 ## Trying a change
 
 - `install.sh` symlinks `mods/*` into `~/.config/herdr-app/mods/`, so editing a mod file reloads live in Herdr. If a

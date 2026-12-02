@@ -26,7 +26,13 @@ under them (it replaced the Subagents panel).
   Hotkeys/keys agreement in `test/test_keys.py`; static imports, icons, and mod commands in `test/test_references.py`;
   `shared`-only cross-panel state in `test/test_kit_shared.py`; provider folder, boundary, facade, scanner, quota,
   and pinned-output rules in `test/test_provider_*.py` and `test/test_providers_pinned.py`; installer behaviour in
-  `test/test_install.py`.
+  `test/test_install.py`; the Hotkeys tab on another platform (macOS names and spelling, under node) in
+  `test/test_hotkeys_platform.py`; anything that needs the real app to prove it (a key press really runs or stops
+  running a command, a dialog stays open, a click on a real control) in `test/e2e/`: `quick_*.py` when it has broken
+  before and must be checked after every change, `test_*.py` otherwise (`docs/develop.md`, "End-to-end tests").
+- End-to-end tests skip unless `VAULTR_E2E_DRIVER` names a driver. After a change to the Hotkeys tab or to keys
+  handling, run the quick path when a driver is at hand:
+  `VAULTR_E2E_DRIVER=<driver> python3 -m unittest discover -s test/e2e -t test -p 'quick_*.py'`.
 
 ## Trying a change
 
