@@ -421,6 +421,14 @@ export default class Graph extends View {
       else if (n?.kind === "r") toggleBookmark({ kind: "run", id: n.run.key, label: runTitle(n.run), machine: n.run.machine });
     }
     else if (verb === "focus") this.handle.focus();
+    else if (verb === "state") {
+      // Test hook (test/e2e): nodes currently shown in the graph.
+      this.rebuild();
+      const nodes = [...(this.g?.nodes.values() ?? [])].map((n) => ({
+        key: n.key, kind: n.kind, label: n.label, address: n.address ?? null, parent: n.parent ?? null,
+      }));
+      console.log(`ob-graph: state ${JSON.stringify({ mode: this.mode, active: this.activeNow(), nodes })}`);
+    }
   }
 
   // ---------------------------------------------------------------- rebuild (off the render path)

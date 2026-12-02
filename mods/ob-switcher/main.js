@@ -125,6 +125,14 @@ export default class Switcher extends View {
     if (verb === "create") return this.accept(cx, "create");
     if (verb === "open-right") return this.accept(cx, "right");
     if (verb === "tab") return this.cycleMode();
+    if (verb === "state") {
+      // Test hook (test/e2e): items currently listed by the switcher (including matched context).
+      const rows = this.rows().filter((r) => r.item).map((r) => ({
+        key: r.item.key, kind: r.item.kind, label: r.item.label, context: r.item.context ?? null,
+      }));
+      console.log(`ob-switcher: state ${JSON.stringify({ mode: this.mode, query: this.query, rows })}`);
+      return;
+    }
   }
 
   // The query changed by typing: a leading ">" enters Commands, deleting it returns to the base mode.

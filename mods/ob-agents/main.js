@@ -101,6 +101,7 @@ export default class Agents extends View {
         if (a) toggleBookmark({ kind: "terminal", id: a.address, label: `${a.space_name ?? ""} · ${a.program?.name ?? a.address}`, machine: machineOf(a.address) });
         break;
       }
+      case "state": console.log(`ob-agents: state ${JSON.stringify(this.snapshot())}`); break;
       default: console.log(`ob-agents: unknown command ${c}`);
     }
   }
@@ -175,11 +176,8 @@ export default class Agents extends View {
     return statusMark(st);
   }
 
-  render(cx) {
-    const t = theme();
-    takeFocus(this, cx, props()?.slot ?? "ob-agents", this.handle, () => { this.kbd = true; if (!this.cursor) this.cursor = this.order[0] ?? null; });
-    const now = Date.now();
-    const compact = this.w < 220;
+  // Filtered, sorted main agents plus row labels (shared by render and the `state` test hook).
+  listModel(now, track = false) {
     const byPriority = this.sort === "priority";
     const ps = panes();
     // status: for attention (a dismissed report is idle); real: what the agent reports.
@@ -202,20 +200,17 @@ export default class Agents extends View {
       if (isTabHidden(h, tb, sp)) return false;
       return true;
     });
-    this.track(list, now);
+    if (track) this.track(list, now);
     const urgency = new Map(list.map((a) => [a.address, attentionRank(a.status)]));
     const since = (a) => this.changed[a.address]?.at ?? 0;
     if (byPriority) list = [...list].sort((x, y) => urgency.get(y.address) - urgency.get(x.address) || since(y) - since(x) || y.seq - x.seq);
     const pinned = list.filter((a) => a.pinned);
     const rest = list.filter((a) => !a.pinned);
     list = [...pinned, ...rest];
-    setAgentOrder(list.map((a) => a.address));
-
-    // Labels: "space · detail", where detail uses the shared kit rule (manual pane.name -> manual tab rename -> session/live title -> program).
     const paneById = new Map(ps.map((p) => [p.pane, p]));
     const paneByTerm = new Map(ps.filter((p) => p.terminal).map((p) => [p.terminal, p]));
     const leads = leadPanes(ps);
-    const tabs = new Map(spaces().flatMap((s) => s.tabs ?? []).map((tab) => [tab.id, tab]));
+    const tabs = new Map(spList.flatMap((s) => s.tabs ?? []).map((tab) => [tab.id, tab]));
     const tabCounts = new Map();
     for (const a of list) tabCounts.set(a.tab, (tabCounts.get(a.tab) ?? 0) + 1);
     const label = (a) => {
@@ -225,8 +220,6 @@ export default class Agents extends View {
       const target = many ? (pane ?? a) : (pane ?? leads.get(a.tab) ?? a);
       return tab ? title(many ? { ...tab, named: false } : tab, target) : paneLabelOf(target);
     };
-
-    // Groups: pinned, then priority sections or spaces (neighbours in agents() share a space).
     const groups = pinned.length ? [{ id: "pinned", label: "Pinned", status: null, members: pinned }] : [];
     for (const a of rest) {
       const r = urgency.get(a.address) || IDLE;
@@ -234,6 +227,31 @@ export default class Agents extends View {
       if (groups.at(-1)?.id === id) groups.at(-1).members.push(a);
       else groups.push({ id, label: byPriority ? SECTION[r] : a.space_name || "Space", status: byPriority ? SECTION_STATUS[r] : null, members: [a] });
     }
+    return { list, groups, label, byPriority, since };
+  }
+
+  // Test hook (test/e2e): rows the panel shows now.
+  snapshot() {
+    const { groups, label, byPriority } = this.listModel(Date.now(), false);
+    const rows = [];
+    for (const g of groups) {
+      for (const a of g.members) {
+        const detail = label(a);
+        const name = byPriority || a.pinned ? a.space_name || detail : /^\d+$/.test(detail) ? a.program?.name || detail : detail;
+        const more = byPriority || a.pinned ? (/^\d+$/.test(detail) || detail === name ? null : detail) : null;
+        rows.push({ address: a.address, name, more, detail });
+      }
+    }
+    return { sort: this.sort, rows };
+  }
+
+  render(cx) {
+    const t = theme();
+    takeFocus(this, cx, props()?.slot ?? "ob-agents", this.handle, () => { this.kbd = true; if (!this.cursor) this.cursor = this.order[0] ?? null; });
+    const now = Date.now();
+    const compact = this.w < 220;
+    const { list, groups, label, byPriority, since } = this.listModel(now, true);
+    setAgentOrder(list.map((a) => a.address));
 
     const rows = [];
     this.rowIndex = new Map();

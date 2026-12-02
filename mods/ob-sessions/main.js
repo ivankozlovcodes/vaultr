@@ -713,6 +713,16 @@ export default class Sessions extends View {
         if (sp) { run("space.select", { id: sp.id }); run("tab.select", { id: arg }); run("ob-tabs.switcher:move"); }
         break;
       }
+      case "state": {
+        // Test hook (test/e2e): what rows the panel lists now.
+        const m = this.model();
+        const rows = this.flatten(m).filter((r) => r.node).map((r) => ({
+          key: r.key, kind: r.node.kind, label: r.node.label, secondary: r.node.secondary ?? null,
+          address: r.node.reps?.terminal ?? null, tab: r.node.reps?.tab ?? null,
+        }));
+        console.log(`ob-sessions: state ${JSON.stringify({ rows })}`);
+        break;
+      }
       default: console.log(`ob-sessions: unknown command ${c}`);
     }
   }

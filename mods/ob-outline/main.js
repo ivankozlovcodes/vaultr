@@ -283,8 +283,25 @@ class Panel {
       case "refresh": run("ob-feed.refresh"); break;
       case "down": case "up": this.move(verb === "down" ? 1 : -1); break;
       case "enter": if (this.cursor) this.click(this.cursor, cx); break;
+      case "state": console.log(`ob-outline: state ${JSON.stringify(this.snapshot())}`); break;
       default: break;
     }
+  }
+
+  // Test hook (test/e2e): parent sessions and child terminals listed by Outline now.
+  snapshot() {
+    const data = this.build();
+    const ps = panes(), sp = spaces();
+    const parents = [];
+    const seen = new Set();
+    for (const p of ps) {
+      if (!p?.terminal || seen.has(p.terminal)) continue;
+      seen.add(p.terminal);
+      const s = sessionOf(p.terminal, ps, sp);
+      if (s) parents.push({ address: p.terminal, label: s.label });
+    }
+    const children = data.kids.map((k) => ({ address: k.address, parent: data.parents.get(k.address) ?? null, label: this.childTitle(k) }));
+    return { scope: this.scope, liveOnly: this.liveOnly, parents, children };
   }
 
   // Router intents (ob-tabs.open:ob-outline@<intent>).
