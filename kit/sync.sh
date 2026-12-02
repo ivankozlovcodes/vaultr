@@ -37,12 +37,11 @@ for dir in "$HOME_DIR"/mods/ob-*/; do
     [ -f "$k" ] || continue
     base=${k##*/}
     if [ "$base" = kit.js ]; then
-      sed "s/^export const MOD = \"__MOD__\";/export const MOD = \"$name\";/" "$k" > "$dir_no_slash/kit.js.tmp"
-      # Rewrite only when different, so an unchanged sync doesn't hot-reload every mod.
-      if ! cmp -s "$dir_no_slash/kit.js.tmp" "$dir_no_slash/kit.js" 2>/dev/null; then
+      # Rewrite only when different, so an unchanged sync doesn't hot-reload every mod and writes nothing at all
+      # (not even a temp file: something else may be reading the folder).
+      if ! sed "s/^export const MOD = \"__MOD__\";/export const MOD = \"$name\";/" "$k" | cmp -s - "$dir_no_slash/kit.js" 2>/dev/null; then
+        sed "s/^export const MOD = \"__MOD__\";/export const MOD = \"$name\";/" "$k" > "$dir_no_slash/kit.js.tmp"
         mv "$dir_no_slash/kit.js.tmp" "$dir_no_slash/kit.js"
-      else
-        rm "$dir_no_slash/kit.js.tmp"
       fi
     elif [ "$base" = obc.js ]; then
       if [ "$needs_obc" = 1 ]; then

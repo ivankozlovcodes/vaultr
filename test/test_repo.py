@@ -210,12 +210,14 @@ class Repo(unittest.TestCase):
                 res = subprocess.run(["sh", str(kit_dir / "sync.sh")], capture_output=True, text=True)
                 self.assertEqual(res.returncode, 0, res.stderr or res.stdout)
 
-            copies = [mod / "kit.js", mod / "extra.js", mod / "icons" / "dot.svg", mod / "icons" / "bar.svg"]
+            # The two folders are watched too: a temp file made and removed there changes the folder's time, and a
+            # test that copies mods/ while another runs install.sh would trip over it.
+            copies = [mod / "kit.js", mod / "extra.js", mod / "icons" / "dot.svg", mod / "icons" / "bar.svg", mod, mod / "icons"]
             sync()
             for p in copies:
                 os.utime(p, ns=(1_000_000_000, 1_000_000_000))
             sync()
-            self.assertEqual([p.stat().st_mtime_ns for p in copies], [1_000_000_000] * 4, "an unchanged sync rewrote a copy")
+            self.assertEqual([p.stat().st_mtime_ns for p in copies], [1_000_000_000] * 6, "an unchanged sync wrote in a mod folder")
 
             (mod / "icons" / "bar.svg").write_text("edited", encoding="utf-8")
             (mod / "icons" / "dot.svg").unlink()
