@@ -71,6 +71,8 @@ Tests come in tiers. One command runs each: `python3 test/run.py <tier>`.
   eight). `--since main` makes `quick` compare with `main` instead of HEAD.
 - The e2e tiers stop with an error when `VAULTR_E2E_DRIVER` is not set: they never skip, so a green run means the
   tests ran. The unit tiers fail a file that prints a `ResourceWarning`.
+- Tests that run JS under node share `test/node_stub.py` (`call_module`, `run_module`, `local_imports`,
+  `KIT_HELPERS_JS`).
 - The test files stay plain `unittest`: `python3 -m unittest discover -s test` runs the unit suite in one process,
   and `python3 -m unittest discover -s test/e2e -t test -p 'quick_*.py'` one e2e tier.
 

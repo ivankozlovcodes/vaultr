@@ -27,6 +27,10 @@ under them (it replaced the Subagents panel).
 - Each test file imports `home_guard` first: HOME and HERDR_APP_HOME point at a temp folder, and `herdr-app` is a
   stub that only logs. Keep it that way.
 - A mod's own check: `herdr-app check mods/<name>` (it loads the mod and reports errors). Run it after each mod change.
+- A test that runs JS under node uses `test/node_stub.py`: `call_module` (import one module, run a body, get its
+  value), `run_module` (a whole program), `local_imports` (point a mod file's `gpui-kit`, `gpui-base` and `herdr`
+  imports at stand-in files next to it) and `KIT_HELPERS_JS` (the kit helpers a hand-written `kit.js` stand-in needs).
+  Do not write another copy of these in a test file.
 - Where a new test goes: layout rules (`VIEWS`/`NODE`, view resolution, always-running `0 px` blocks) in
   `test/test_layout.py`; mod manifests, kit copies, syntax (including untracked non-ignored files walked by
   `tracked()` before `git add`), key/palette target checks, and personal-data checks in `test/test_repo.py`;
