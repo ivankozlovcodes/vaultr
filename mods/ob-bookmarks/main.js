@@ -14,19 +14,17 @@ import {
   sectionHeader, takeFocus, bookmarks, toggleBookmark, tabLabel, paneName, current, provider, bindingFor, chordLabel,
   openView, machineOf, ago,
   attentionStatus, paneAttention, tabAttention, spaceAttention, getDismissed, terminalsByAddress,
+  splitCmd, lsGet, lsSet,
 } from "./kit.js";
 
 const KINDS = [["space", "Spaces"], ["tab", "Tabs"], ["terminal", "Sessions"], ["run", "Runs"]];
-function splitCmd(c) { const s = String(c ?? ""); const i = s.indexOf(":"); return i < 0 ? [s, ""] : [s.slice(0, i), s.slice(i + 1)]; }
-function load(k, d) { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v) ?? d; } catch { return d; } }
-function save(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* storage off */ } }
 
 export default class Bookmarks extends View {
   init(_p, cx) {
     this.w = 300;
     this.handle = cx.focus_handle();
     this.scroll = ScrollHandle.new();
-    this.folded = new Set(load("folded", []));
+    this.folded = new Set(lsGet("folded", []));
     this.cursor = -1; // a bookmark index
     this.kbd = false;
     this.pressed = null;
@@ -218,7 +216,7 @@ export default class Bookmarks extends View {
       if (!mine.length) continue;
       const open = !this.folded.has(kind);
       rows.push(sectionHeader({ id: `sec-${kind}`, title: title.toUpperCase(), count: mine.length, open,
-        onToggle: (_e, cx) => { open ? this.folded.add(kind) : this.folded.delete(kind); save("folded", [...this.folded]); cx.notify(); } }));
+        onToggle: (_e, cx) => { open ? this.folded.add(kind) : this.folded.delete(kind); lsSet("folded", [...this.folded]); cx.notify(); } }));
       if (open) for (const [b, i] of mine) { this.rowIndex.set(i, rows.length); rows.push(this.row(b, i, ctx, t)); }
     }
     const chord = bindingFor("ob-tabs.bookmark");
@@ -251,7 +249,7 @@ export default class Bookmarks extends View {
             { label: "This session", icon: "terminal", command: "ob-bookmarks.add:session", disabled: !cur.terminal },
           ], { width: 230, title: "Bookmark" }) }))
         .child(iconButton({ id: "tb-fold", icon: this.folded.size ? "expand-all" : "collapse-all", tip: this.folded.size ? "Expand all" : "Collapse all", disabled: !list.length,
-          onClick: (_e, cx) => { if (this.folded.size) this.folded.clear(); else KINDS.forEach(([k]) => this.folded.add(k)); save("folded", [...this.folded]); cx.notify(); } })))
+          onClick: (_e, cx) => { if (this.folded.size) this.folded.clear(); else KINDS.forEach(([k]) => this.folded.add(k)); lsSet("folded", [...this.folded]); cx.notify(); } })))
       .child(body);
   }
 }

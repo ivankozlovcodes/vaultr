@@ -33,13 +33,14 @@ import {
   takeFocus, openMenu, openView, reveal, isBookmarked, toggleBookmark, emptyState, placedTerminals, mainAgents,
   normHidden, isMachineHidden, isSpaceHidden, isTabHidden, getHidden,
   terminalsByAddress, effectiveStatus, spaceAttention, getDismissed,
+  splitCmd, lsGet, lsSet,
 } from "./kit.js";
 import { shownGraph, emptyCopy, activeState, activeOf, setActive, touchState, touchOn, setTouch } from "./filter.js";
 import { touchShape } from "./touch_shape.js";
 import { expandPath } from "./touches.js";
 import { activityOf, activeStatus } from "./agents.js";
 import { paneShape, placeSubs, editorArgv, toolbarRows, toolbarBottom, framePaint, dotTone, placeLabels, nextDepth } from "./shape.js";
-import { splitCmd, inspected, inspect, runTitle, allSubagents, hcChildren } from "./obc.js";
+import { inspected, inspect, runTitle, allSubagents, hcChildren } from "./obc.js";
 import {
   QUARTZ, createSim, sync, tick, wantsFrames, frameIntervalMs, anyPulsing, haloDrawAlpha, linkRestAlpha, drag, release,
   boundsOf, fitNow, autoFit as autoFitView, linkBatches,
@@ -52,8 +53,6 @@ const LABEL_GAP = 8;                // label top = node bottom + 8 px
 // The model is rebuilt off the render path (Herdr's way): render marks it stale, a timer rebuilds it at most this
 // often and redraws only when the graph changed. Nodes may appear this late; a command rebuilds at once.
 const REBUILD_MS = 500;
-const load = (k, d) => { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch { return d; } };
-const save = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* keep in memory */ } };
 const drop = (k) => { try { localStorage.removeItem(k); } catch { /* nothing to remove */ } };
 const clampDepth = (v) => Math.max(1, Math.min(3, Number(v) || 1));
 const linkId = (a, b) => `l:${a}\u0001${b}`;
@@ -64,15 +63,15 @@ export default class Graph extends View {
     this.handle = cx.focus_handle();
     this.cx = cx;
     this.sim = createSim();
-    this.view = viewFrom(load("view", null));
-    this.mode = load("mode", "global") === "local" ? "local" : "global";
-    this.depth = clampDepth(load("depth", 1));          // Quartz's local default is depth 1
-    this.labelsAll = Boolean(load("labels", false));
+    this.view = viewFrom(lsGet("view", null));
+    this.mode = lsGet("mode", "global") === "local" ? "local" : "global";
+    this.depth = clampDepth(lsGet("depth", 1));          // Quartz's local default is depth 1
+    this.labelsAll = Boolean(lsGet("labels", false));
     // "Active only" is remembered per view: { local, global }, both on by default. The old "show finished" setting
     // (key "show") migrates once: its finished-visible state turns Active only off in both views.
-    this.activeOn = activeState(load("active", null), load("show", null));
+    this.activeOn = activeState(lsGet("active", null), lsGet("show", null));
     // Notes and Artifacts: { local, global } of { notes, artifacts }, off by default.
-    this.touchOn = touchState(load("touch", null));
+    this.touchOn = touchState(lsGet("touch", null));
     this.vault = null;                                  // the vault's full path (obsidian.json), null when none
     this.homeDir = userHome();                          // known at once: it keeps the agents' own state out of artifacts
     this.hover = null;
@@ -105,13 +104,13 @@ export default class Graph extends View {
   }
 
   persist() {
-    save("view", this.view);
+    lsSet("view", this.view);
     drop("show");
-    save("mode", this.mode);
-    save("depth", this.depth);
-    save("labels", this.labelsAll);
-    save("active", this.activeOn);
-    save("touch", this.touchOn);
+    lsSet("mode", this.mode);
+    lsSet("depth", this.depth);
+    lsSet("labels", this.labelsAll);
+    lsSet("active", this.activeOn);
+    lsSet("touch", this.touchOn);
   }
 
   // The vault and the editor: obsidian.json's `vault` and `editor` (read only; the obsidian mod owns that file). Unset or relative: no vault.

@@ -26,7 +26,7 @@
 import { div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, ScrollHandle, Scrollbar } from "gpui-base";
 import { keys, appHome, readTextFile, writeTextFile, shared, setShared, settings, window as appWindow } from "herdr";
-import { S, alpha, icon, iconButton, chordParts, openMenu, tilde, mark } from "./kit.js";
+import { S, alpha, icon, iconButton, chordParts, openMenu, tilde, mark, lsGet, lsSet } from "./kit.js";
 import { menuAnchor } from "./menu_anchor.js";
 import { parseKeys, applyEdit, moveKey, effectivePairs, canon, writeForm, captureKeystroke, captureBindings, boundElsewhere, DEFAULT_SCOPE, OFF_ACTION, scopeInfo, scopeWarning, listedIn, panelOnlyTag } from "./keysfile.js";
 import { registry, GROUPS, LAYOUT_SCOPE, SESSIONS_SCOPE, defaultsIn, chainOf, scopeTitle, scopeShort, scopeWhere, titleFor } from "./registry.js";
@@ -83,8 +83,6 @@ export function bindCapture(cx) {
     for (const b of list) { try { cx.bind_keys([b]); } catch { /* a chord the keymap rejects stays with its command */ } }
   }
 }
-const ls = (k, d) => { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch { return d; } };
-const lsSet = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* storage unavailable */ } };
 async function readSafe(path) { try { return await readTextFile(path); } catch { return null; } }
 // A plain Ctrl+<char> chord: terminal programs lose it while it is bound outside `terminal`.
 function plainCtrl(chord) {
@@ -140,7 +138,7 @@ class Hotkeys {
     this.host = host;
     this.section = "hotkeys"; // "hotkeys" | "layout" (sub-tabs)
     this.scope = DEFAULT_SCOPE; // every opening starts on the Vaultr layout, never on a remembered panel
-    this.filter = ls("filter", "");
+    this.filter = lsGet("filter", "");
     this.assigned = "all";
     this.showAll = false;   // a panel scope lists every command (not remembered)
     this.text = null;       // keys.json as last read

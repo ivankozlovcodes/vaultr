@@ -15,6 +15,7 @@ import {
 import {
   S, tc, alpha, icon, iconButton, badge, sectionHeader, emptyState, provider, machineLabel,
   machineOf, ago, takeFocus, isShown, followTarget, lsGet, lsSet,
+  splitCmd,
 } from "./kit.js";
 import { mergeMachineQuotas, formatWindow, matchSessionPool } from "./quotas.js";
 
@@ -25,11 +26,6 @@ const EXEC_TIMEOUT = 45_000;
 const SHARED_KEY = "ob.quotas";
 
 const mkey = (m) => m ?? "local";
-const splitCmd = (c) => {
-  const s = String(c ?? "");
-  const i = s.indexOf(":");
-  return i < 0 ? [s, ""] : [s.slice(0, i), s.slice(i + 1)];
-};
 const providerIdOf = (p) => p?.id ?? p?.provider ?? "";
 const windowLabelOf = (w) => w?.label ?? w?.name ?? "";
 

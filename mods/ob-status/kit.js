@@ -68,6 +68,14 @@ export function lsSet(k, v) {
   }
 }
 
+// ---------------------------------------------------------------- commands
+// "verb:payload" -> ["verb", "payload"]; payload may contain ":" and "@".
+export function splitCmd(c) {
+  const s = String(c ?? "");
+  const i = s.indexOf(":");
+  return i < 0 ? [s, ""] : [s.slice(0, i), s.slice(i + 1)];
+}
+
 // Hidden machines, spaces, and tabs: persisted in shared("ob.hidden").
 export function getHidden() {
   return shared("ob.hidden") ?? { machines: [], spaces: [], tabs: [] };

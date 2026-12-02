@@ -16,12 +16,11 @@ import {
   S, tc, alpha, icon, iconButton, badge, statusMark, normStatus, sectionHeader, emptyState, programIcon, feed,
   provider, machineLabel, machineOf, ago, dur, tilde, takeFocus, isShown, openView,
   feedLine, parentAddrOf, tabLabel,
+  splitCmd, lsGet, lsSet,
 } from "./kit.js";
 import { summarize, usageLines, subagentsLine } from "./usage.js";
-import { MONO, splitCmd, sessionOf, inspected, inspect, revealTerminal, allSubagents, hcChildren, openViewer, copied } from "./obc.js";
+import { MONO, sessionOf, inspected, inspect, revealTerminal, allSubagents, hcChildren, openViewer, copied } from "./obc.js";
 
-const load = (k, d) => { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch { return d; } };
-const save = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* keep in memory */ } };
 const WORD = { working: "Working", blocked: "Needs you", done: "Finished", idle: "Idle" };
 const ABS_PATH = /^([A-Za-z]:[\\/]|\/|\\\\)/;
 
@@ -35,7 +34,7 @@ export default class Props extends View {
   init(_p, cx) {
     this.handle = cx.focus_handle();
     this.scroll = ScrollHandle.new();
-    this.folded = new Set(load("folded", []));
+    this.folded = new Set(lsGet("folded", []));
     this.extra = {};      // address -> hc get (without screen)
     this.busy = new Set();
     this.hover = null;
@@ -122,7 +121,7 @@ export default class Props extends View {
     else if (verb === "pin") { const a = focused()?.terminal; if (a) inspect(a); }
     else if (verb === "copy") { const v = this.field(arg); if (v) copied(cx, arg, v); }
     else if (verb === "transcript") this.openTranscript();
-    else if (verb === "fold") { this.folded.has(arg) ? this.folded.delete(arg) : this.folded.add(arg); save("folded", [...this.folded]); }
+    else if (verb === "fold") { this.folded.has(arg) ? this.folded.delete(arg) : this.folded.add(arg); lsSet("folded", [...this.folded]); }
     else if (verb === "refresh") { const a = this.target(); if (a) { this.fetch(a, cx); this.fetchUsage(a, cx); } run("ob-feed.refresh"); }
     else if (verb === "focus") this.handle.focus();
   }
@@ -138,7 +137,7 @@ export default class Props extends View {
   // ---------------------------------------------------------------- pieces
   section(t, rows, id, title, count, body) {
     const open = !this.folded.has(id);
-    rows.push(sectionHeader({ id: `sec-${id}`, title, count, open, onToggle: (_e, cx) => { open ? this.folded.add(id) : this.folded.delete(id); save("folded", [...this.folded]); cx.notify(); } }));
+    rows.push(sectionHeader({ id: `sec-${id}`, title, count, open, onToggle: (_e, cx) => { open ? this.folded.add(id) : this.folded.delete(id); lsSet("folded", [...this.folded]); cx.notify(); } }));
     if (open) for (const r of body.filter(Boolean)) rows.push(r);
   }
 

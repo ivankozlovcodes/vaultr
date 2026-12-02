@@ -13,6 +13,7 @@ import { layout, props, run, nextCommand, settings, agents, terminals, shared, s
 import {
   S, NODE, icon, iconButton, stripTab, viewInfo, findNode, openMenu, subagentCounts, alpha, tc,
   agentAttention, attentionCounts, getDismissed, terminalsByAddress, chordLabel, bindingFor, lightsLeftPad,
+  splitCmd,
 } from "./kit.js";
 import { HALVES, halfAction, standInFor } from "./halves.js";
 import { stripView } from "./strip_view.js";
@@ -338,11 +339,6 @@ export default class Strip extends View {
 }
 
 // "move:a@b" -> ["move", "a@b"]; "select" -> ["select", ""].
-function splitCmd(c) {
-  const i = String(c).indexOf(":");
-  return i < 0 ? [String(c), ""] : [c.slice(0, i), c.slice(i + 1)];
-}
-
 // Move a view (stack child) to another stack (optionally before `beforeChildId`) by rewriting the personal layout
 // through layout.set. The live tree (layout()) is the base so every stack's active child and sizes are preserved.
 function moveView(childId, targetStack, beforeChildId = null) {

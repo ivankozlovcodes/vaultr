@@ -16,15 +16,13 @@ import { spaces, panes, terminals, focused, run, hc, theme, props, nextCommand, 
 import {
   S, alpha, icon, programIcon, iconButton, badge, treeRow, emptyState, inputFrame, openMenu, statusMark,
   takeFocus, tabLabel, paneLabelOf, machineOf, machineLabel, current, provider, matchQuery,
+  splitCmd, lsGet, lsSet,
 } from "./kit.js";
 import { txStatus, latestOnly } from "./transcripts.js";
 
 const LINES = 1500, PARALLEL = 6, TTL = 15000, SHOW = 5, MAX_HITS = 400;
 const TX_SHOW = 5, MAX_TX = 200;   // transcript hits: per session, and in all
 const SCOPES = [["all", "All machines", "layers"], ["machine", "This machine", "monitor"], ["space", "This space", "folder"]];
-function load(k, d) { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v) ?? d; } catch { return d; } }
-function save(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* storage off */ } }
-function splitCmd(c) { const s = String(c ?? ""); const i = s.indexOf(":"); return i < 0 ? [s, ""] : [s.slice(0, i), s.slice(i + 1)]; }
 const onOff = (arg, cur) => (arg === "toggle" ? !cur : arg !== "off");
 // Text cut at the highlighted [start, end) spans: [[piece, highlighted], ...] in order.
 function pieces(text, spans) {
@@ -47,9 +45,9 @@ export default class Search extends View {
     this.w = 300;
     this.handle = cx.focus_handle();
     this.scroll = ScrollHandle.new();
-    const o = load("opts", {});
+    const o = lsGet("opts", {});
     this.opts = { case: Boolean(o.case), regex: Boolean(o.regex), scope: SCOPES.some(([id]) => id === o.scope) ? o.scope : "all" };
-    this.recent = load("recent", []).filter((x) => typeof x === "string").slice(0, 10);
+    this.recent = lsGet("recent", []).filter((x) => typeof x === "string").slice(0, 10);
     this.input = InputState.new({ placeholder: "Search terminals and transcripts…" });
     this.input.on("change", (_e, cx) => {
       const g = ++this.typing;
@@ -94,11 +92,11 @@ export default class Search extends View {
       case "scope": if (SCOPES.some(([id]) => id === arg)) { this.opts.scope = arg; this.saveOpts(); this.search(cx, false, true); } break;
       case "case": this.opts.case = onOff(arg, this.opts.case); this.saveOpts(); this.search(cx, false, true); break;
       case "regex": this.opts.regex = onOff(arg, this.opts.regex); this.saveOpts(); this.search(cx, false, true); break;
-      case "clear-recent": this.recent = []; save("recent", []); break;
+      case "clear-recent": this.recent = []; lsSet("recent", []); break;
       default: console.log(`ob-search: unknown command ${c}`);
     }
   }
-  saveOpts() { save("opts", this.opts); }
+  saveOpts() { lsSet("opts", this.opts); }
 
   // Live terminals shown in a space, within the scope.
   targets() {
@@ -149,7 +147,7 @@ export default class Search extends View {
     if (!q) return;
     const m = this.matcher(q);
     if (m.error) { this.error = m.error; return; }
-    if (remember) { this.recent = [q, ...this.recent.filter((x) => x !== q)].slice(0, 10); save("recent", this.recent); }
+    if (remember) { this.recent = [q, ...this.recent.filter((x) => x !== q)].slice(0, 10); lsSet("recent", this.recent); }
     this.searchTranscripts(cx, q, gen);
     const queue = this.targets();
     const now = Date.now();

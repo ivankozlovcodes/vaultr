@@ -11,14 +11,12 @@ import { v_flex, h_flex, ScrollHandle, Scrollbar } from "gpui-base";
 import { spaces, panes, agents, focused, run, theme, shared, props, nextCommand, settings, notify } from "herdr";
 import {
   S, alpha, icon, programIcon, iconButton, sectionHeader, emptyState, statusMark, takeFocus, ago, mainAgents, placedTerminals,
+  splitCmd, lsGet, lsSet,
 } from "./kit.js";
 import { agentChanges, newVisits, keepNewest } from "./events.js";
 import { visitRecord, agentRecord, liveOf, rowText, clickPlan } from "./rows.js";
 
 const MAX = 200;
-function load(k, d) { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v) ?? d; } catch { return d; } }
-function save(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* storage off */ } }
-function splitCmd(c) { const s = String(c ?? ""); const i = s.indexOf(":"); return i < 0 ? [s, ""] : [s.slice(0, i), s.slice(i + 1)]; }
 const dayStart = (ms) => { const d = new Date(ms); d.setHours(0, 0, 0, 0); return d.getTime(); };
 const clock = (ms) => { const d = new Date(ms); return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`; };
 
@@ -27,9 +25,9 @@ export default class Recent extends View {
     this.w = 300;
     this.handle = cx.focus_handle();
     this.scroll = ScrollHandle.new();
-    this.events = load("events", []).filter((e) => e && e.at);
-    this.clearedAt = load("clearedAt", 0);
-    this.histSeen = load("histSeen", null); // the newest ob.history entry already recorded here (null: none yet)
+    this.events = lsGet("events", []).filter((e) => e && e.at);
+    this.clearedAt = lsGet("clearedAt", 0);
+    this.histSeen = lsGet("histSeen", null); // the newest ob.history entry already recorded here (null: none yet)
     this.prev = null; // address -> status for every agent, seeded on the first render (no events for what was already so)
     this.mainAddrs = new Set(); // the main agents of the last render
     this.lastPane = undefined;
@@ -51,7 +49,7 @@ export default class Recent extends View {
     switch (verb) {
       case "focus": this.handle.focus(); this.kbd = true; if (this.cursor < 0 && this.items.length) this.cursor = 0; break;
       case "open": { const i = arg === "" ? this.cursor : Number(arg); if (this.items[i]) this.open(this.items[i]); break; }
-      case "clear": this.events = []; this.clearedAt = Date.now(); save("events", []); save("clearedAt", this.clearedAt); this.cursor = -1; break;
+      case "clear": this.events = []; this.clearedAt = Date.now(); lsSet("events", []); lsSet("clearedAt", this.clearedAt); this.cursor = -1; break;
       case "next": this.step(1); break;
       case "prev": this.step(-1); break;
       default: console.log(`ob-recent: unknown command ${c}`);
@@ -68,7 +66,7 @@ export default class Recent extends View {
   push(...evs) {
     if (!evs.length) return;
     this.events = keepNewest(this.events, evs, MAX);
-    save("events", this.events);
+    lsSet("events", this.events);
   }
 
   // Agent transitions since the last render, for main agents only. Each entry keeps the names of its space, tab and agent.
@@ -85,7 +83,7 @@ export default class Recent extends View {
     if (Array.isArray(h?.entries)) {
       const { take, histSeen } = newVisits(h.entries, this.histSeen, this.clearedAt);
       this.push(...take.map((e) => visitRecord(e, sp, ps)));
-      if (histSeen !== this.histSeen) { this.histSeen = histSeen; save("histSeen", histSeen); }
+      if (histSeen !== this.histSeen) { this.histSeen = histSeen; lsSet("histSeen", histSeen); }
     } else {
       const f = focused();
       const pane = f?.pane ?? null;

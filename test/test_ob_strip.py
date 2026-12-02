@@ -7,6 +7,7 @@ import os
 import shutil
 import subprocess
 import unittest
+from node_stub import KIT_HELPERS_JS
 
 ROOT = home_guard.ROOT
 HALVES = os.path.join(ROOT, "mods", "ob-strip", "halves.js")
@@ -444,7 +445,8 @@ class StripDragWiring(unittest.TestCase):
                 "export const terminalsByAddress = () => new Map();\n"
                 "export const chordLabel = (k) => k;\n"
                 "export const bindingFor = () => null;\n"
-                "export const lightsLeftPad = (p) => p;\n",
+                "export const lightsLeftPad = (p) => p;\n"
+                + KIT_HELPERS_JS,
                 encoding="utf-8",
             )
             code = (

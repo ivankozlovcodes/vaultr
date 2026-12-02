@@ -11,6 +11,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from node_stub import KIT_HELPERS_JS
 
 ROOT = home_guard.ROOT
 MAIN = Path(ROOT, "mods", "ob-sessions", "main.js")
@@ -208,9 +209,11 @@ class SessionsHideWiring(unittest.TestCase):
 
     def test_sessions_migrates_legacy_hidden_without_ls_mirror(self):
         # ob-sessions keeps only the one-time machines.hidden and settled-tab migration into shared("ob.hidden"),
-        # while kit.js keeps plain unprefixed localStorage JSON helpers (lsGet/lsSet) for panel view settings.
-        self.assertNotIn("lsGet(", self.src)
-        self.assertNotIn("lsSet(", self.src)
+        # while kit.js keeps plain unprefixed localStorage JSON helpers (lsGet/lsSet) for panel view settings:
+        # the panel uses them for its own view state, and never for the shared hidden or dismissed sets.
+        self.assertNotRegex(self.src, r'ls(Get|Set)\("(hidden|dismissed)"')
+        self.assertNotIn('lsSet("machines.hidden"', self.src)
+        self.assertNotIn("localStorage", self.src)
         kit_src = Path(ROOT, "kit", "kit.js").read_text(encoding="utf-8")
         self.assertNotIn("lsKey", kit_src)
         self.assertIn("export function lsGet(", kit_src)
@@ -396,7 +399,8 @@ class SessionsDragPaths(unittest.TestCase):
                 "export const tabAttention = () => null;\n"
                 "export const spaceAttention = () => null;\n"
                 "export const getDismissed = () => ({});\n"
-                "export const terminalsByAddress = () => new Map();\n",
+                "export const terminalsByAddress = () => new Map();\n"
+                + KIT_HELPERS_JS,
                 encoding="utf-8",
             )
             code = (

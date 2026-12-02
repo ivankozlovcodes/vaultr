@@ -10,6 +10,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from node_stub import KIT_HELPERS_JS
 
 ROOT = home_guard.ROOT
 MOD = os.path.join(ROOT, "mods", "ob-agents")
@@ -137,7 +138,8 @@ def run_main(body, titles=None, records=None):
             + "export const sessionTitleOf = (addr) => TITLES[addr] ?? null;\n"
             + f"const RECORDS = {json.dumps(records or [])};\n"
             + "export const hasSessionOf = (addr) => RECORDS.includes(addr);\n"
-            + "export const paneLabelOf = (p, tabName = '') => paneLabel(p, { sessionTitle: p?.terminal ? sessionTitleOf(p.terminal) : null, folder: p?.cwd, tabName });\n",
+            + "export const paneLabelOf = (p, tabName = '') => paneLabel(p, { sessionTitle: p?.terminal ? sessionTitleOf(p.terminal) : null, folder: p?.cwd, tabName });\n"
+            + KIT_HELPERS_JS,
             encoding="utf-8",
         )
         code = (f'import * as M from "{Path(folder, "main.js").as_uri()}";\n'

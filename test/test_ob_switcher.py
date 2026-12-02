@@ -8,6 +8,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from node_stub import KIT_HELPERS_JS
 
 ROOT = home_guard.ROOT
 MODULE = os.path.join(ROOT, "mods", "ob-switcher", "commands.js")
@@ -516,7 +517,8 @@ class OverlayKeyContext(unittest.TestCase):
                 + "export const current = () => ({});\n"
                 + "export const chordParts = () => ['Ctrl'];\n"
                 + "export const provider = { sessions: () => [], subagents: () => [], of: () => null, session: () => null };\n"
-                + "".join(f"export const {n} = () => null;\n" for n in kit_fns if n not in ("tc", "bookmarks", "current", "chordParts")),
+                + "".join(f"export const {n} = () => null;\n" for n in kit_fns if n not in ("tc", "bookmarks", "current", "chordParts"))
+                + KIT_HELPERS_JS,
                 encoding="utf-8",
             )
             code = (
@@ -609,7 +611,8 @@ class OverlayKeyContext(unittest.TestCase):
                 + "export const tc = () => ({});\n"
                 + "export const alpha = () => '#000';\n"
                 + "export const mark = (el) => el;\n"
-                + "export const locateCommand = () => false;\n",
+                + "export const locateCommand = () => false;\n"
+                + KIT_HELPERS_JS,
                 encoding="utf-8",
             )
             code = (
@@ -816,7 +819,8 @@ class SessionsModeAndFullSearch(unittest.TestCase):
                 + "export const provider = { sessions: () => [], subagents: () => [], of: () => null, session: () => null };\n"
                 + "".join(f"export const {n} = () => null;\n" for n in kit_fns if n not in (
                     "tc", "bookmarks", "current", "chordParts", "machineLabel", "tabLabel",
-                    "paneLabelOf", "findNode", "normHidden", "isSpaceHidden", "isTabHidden")),
+                    "paneLabelOf", "findNode", "normHidden", "isSpaceHidden", "isTabHidden"))
+                + KIT_HELPERS_JS,
                 encoding="utf-8",
             )
             code = (

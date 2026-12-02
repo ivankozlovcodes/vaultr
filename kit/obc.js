@@ -10,13 +10,6 @@ import {
 
 export const MONO = "JetBrains Mono";
 
-// "verb:payload" -> ["verb", "payload"]; payload may contain ":" and "@".
-export function splitCmd(c) {
-  const s = String(c ?? "");
-  const i = s.indexOf(":");
-  return i < 0 ? [s, ""] : [s.slice(0, i), s.slice(i + 1)];
-}
-
 // Everything the app knows about one terminal address, read once from the live lists.
 // -> { address, machine, term, agent, pane, tab, space, label, program, status, live }
 export function sessionOf(address, ps = panes(), sp = spaces(), ts = terminals()) {

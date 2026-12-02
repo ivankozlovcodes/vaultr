@@ -411,7 +411,7 @@ class BatchedRecords(unittest.TestCase):
         self.assertNotIn("for (const e of take) this.push(", src, "one push (one filter, one save) per router entry")
         self.assertIn("keepNewest(", src)
         push = src[src.index("  push("):src.index("  track(")]
-        self.assertEqual(push.count("save("), 1)
+        self.assertEqual(push.count("lsSet("), 1)
 
 
 if __name__ == "__main__":

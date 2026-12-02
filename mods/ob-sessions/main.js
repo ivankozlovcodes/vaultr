@@ -25,6 +25,7 @@ import {
   mKeyOf, normHidden, isMachineHidden, isSpaceHidden, isTabHidden, patchHidden, getHidden, updateHidden,
   hasMod,
   paneAttention, tabAttention, spaceAttention, getDismissed, terminalsByAddress,
+  splitCmd, lsGet, lsSet,
 } from "./kit.js";
 import { Git } from "./git.js";
 import { matchQ } from "./match.js";
@@ -60,9 +61,6 @@ export function dragSpec(n) {
   return null;
 }
 
-function load(k, d) { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v) ?? d; } catch { return d; } }
-function save(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* storage off */ } }
-function splitCmd(c) { const s = String(c ?? ""); const i = s.indexOf(":"); return i < 0 ? [s, ""] : [s.slice(0, i), s.slice(i + 1)]; }
 const keyLabel = (action) => { const k = bindingFor(action); return k ? ` (${chordLabel(k)})` : ""; };
 
 function machineColor(m, t) {
@@ -107,24 +105,24 @@ export default class Sessions extends View {
     this.w = 300;
     this.handle = cx.focus_handle();
     this.scroll = ScrollHandle.new();
-    this.filter = String(load("filter", "") ?? "");
+    this.filter = String(lsGet("filter", "") ?? "");
     this.input = InputState.new({ placeholder: "Filter sessions…", value: this.filter });
     this.input.on("change", (_e, cx) => { this.setFilter(this.input.value()); cx.notify(); });
     this.input.on("submit", (_e, cx) => { const r = this.rows?.find((x) => x.node && x.node.kind !== "machine"); if (r) this.activate(r.node); cx.notify(); });
     this.input.on("focus", (_e, cx) => { this.inputFocused = true; cx.notify(); });
     this.input.on("blur", (_e, cx) => { this.inputFocused = false; cx.notify(); });
-    this.open = load("tree.open", {});
-    this.folded = new Set(load("machines.folded", []));
+    this.open = lsGet("tree.open", {});
+    this.folded = new Set(lsGet("machines.folded", []));
     if (!shared("ob.hidden")) {
-      const legacyMachines = load("machines.hidden", []);
+      const legacyMachines = lsGet("machines.hidden", []);
       const settledTabs = spaces().flatMap((s) => (s.tabs ?? []).filter((t) => t.settled).map((t) => t.id));
       setShared("ob.hidden", { machines: Array.isArray(legacyMachines) ? legacyMachines : [], spaces: [], tabs: settledTabs });
     }
-    this.hiddenOpen = Boolean(load("hidden.open", false));
-    this.reconnecting = load("machines.reconnecting", {});
+    this.hiddenOpen = Boolean(lsGet("hidden.open", false));
+    this.reconnecting = lsGet("machines.reconnecting", {});
     for (const st of Object.values(this.reconnecting)) if (st) st.busy = false;
-    this.sort = SORTS.some(([id]) => id === load("sort", "manual")) ? load("sort", "manual") : "manual";
-    this.autoReveal = Boolean(load("autoReveal", false));
+    this.sort = SORTS.some(([id]) => id === lsGet("sort", "manual")) ? lsGet("sort", "manual") : "manual";
+    this.autoReveal = Boolean(lsGet("autoReveal", false));
     this.git = new Git();
     this.machinesLs = [];
     this.cursor = null;
@@ -168,7 +166,7 @@ export default class Sessions extends View {
     if (!machine || this.reconnecting[name]?.busy) return;
     const state = this.reconnecting[name] ??= { machine, removed: false };
     state.busy = true; state.error = null;
-    save("machines.reconnecting", this.reconnecting);
+    lsSet("machines.reconnecting", this.reconnecting);
     cx.spawn(async (cx) => {
       try {
         const ask = async (args) => {
@@ -179,16 +177,16 @@ export default class Sessions extends View {
             throw new Error(error || r.stderr || r.stdout || "Couldn't connect.");
           }
         };
-        if (!state.removed) { await ask(["machine", "rm", name]); state.removed = true; save("machines.reconnecting", this.reconnecting); }
+        if (!state.removed) { await ask(["machine", "rm", name]); state.removed = true; lsSet("machines.reconnecting", this.reconnecting); }
         const args = ["machine", "add"];
         if (machine.via) args.push("--via", machine.target); else args.push(machine.target);
         args.push("--name", name);
         if (machine.session) args.push("--session", machine.session);
         await ask(args);
-        this.folded.delete(mkey(name)); save("machines.folded", [...this.folded]);
+        this.folded.delete(mkey(name)); lsSet("machines.folded", [...this.folded]);
         delete this.reconnecting[name];
       } catch (e) { state.error = String(e?.message ?? e); state.busy = false; }
-      save("machines.reconnecting", this.reconnecting);
+      lsSet("machines.reconnecting", this.reconnecting);
       this.refreshMachines(cx);
       cx.notify();
     });
@@ -261,16 +259,16 @@ export default class Sessions extends View {
     return this.open[n.key] ?? n.defaultOpen;
   }
   setOpen(n, v) {
-    if (n.kind === "machine") { v ? this.folded.delete(n.key) : this.folded.add(n.key); save("machines.folded", [...this.folded]); return; }
+    if (n.kind === "machine") { v ? this.folded.delete(n.key) : this.folded.add(n.key); lsSet("machines.folded", [...this.folded]); return; }
     this.open[n.key] = v;
-    save("tree.open", this.open);
+    lsSet("tree.open", this.open);
   }
   setFilter(text) {
     const v = String(text ?? "");
     if (v === this.filter) return;
     this.filter = v;
     this.filterExpand.clear();
-    save("filter", v);
+    lsSet("filter", v);
   }
 
   // ------------------------------------------------------------------ the model
@@ -549,7 +547,7 @@ export default class Sessions extends View {
     if (r.kind === "more") openView("ob-outline", `term:${r.addr}`);
     else if (r.kind === "new") run("space.new", { machine: r.machine.machineName ?? "" });
     else if (r.kind === "hidden-item") this.activateHiddenItem(r.item);
-    else if (r.kind === "hidden-hdr") { this.hiddenOpen = !this.hiddenOpen; save("hidden.open", this.hiddenOpen); }
+    else if (r.kind === "hidden-hdr") { this.hiddenOpen = !this.hiddenOpen; lsSet("hidden.open", this.hiddenOpen); }
   }
   activateHiddenItem(it) {
     if (it.kind === "machine") {
@@ -638,8 +636,8 @@ export default class Sessions extends View {
       if (n.kind === "machine") { if (open) this.folded.delete(n.key); continue; }
       if (n.children.length) this.open[n.key] = open;
     }
-    save("tree.open", this.open);
-    save("machines.folded", [...this.folded]);
+    lsSet("tree.open", this.open);
+    lsSet("machines.folded", [...this.folded]);
   }
   anyOpen() { return (this.rows ?? []).some((r) => r.node && r.node.kind !== "machine" && r.foldable && r.open); }
 
@@ -680,8 +678,8 @@ export default class Sessions extends View {
       case "reveal": this.reveal(true); break;
       case "collapse-all": this.foldAll(false); break;
       case "expand-all": this.foldAll(true); break;
-      case "sort": if (SORTS.some(([id]) => id === arg)) { this.sort = arg; save("sort", arg); } break;
-      case "auto-reveal": this.autoReveal = arg === "toggle" ? !this.autoReveal : arg !== "off"; save("autoReveal", this.autoReveal); if (this.autoReveal) this.reveal(false); break;
+      case "sort": if (SORTS.some(([id]) => id === arg)) { this.sort = arg; lsSet("sort", arg); } break;
+      case "auto-reveal": this.autoReveal = arg === "toggle" ? !this.autoReveal : arg !== "off"; lsSet("autoReveal", this.autoReveal); if (this.autoReveal) this.reveal(false); break;
       case "filter": this.input.set_value(arg); this.setFilter(arg); break;
       case "menu": this.menu(arg || this.cursor); break;
       case "rename": if (this.once("rename")) this.rename(node(arg)); break;
@@ -1095,7 +1093,7 @@ export default class Sessions extends View {
         .cursor_pointer().hover((s) => s.bg(t.hover))
         .on_click((_e, cx) => {
           this.hiddenOpen = !this.hiddenOpen;
-          save("hidden.open", this.hiddenOpen);
+          lsSet("hidden.open", this.hiddenOpen);
           cx.notify();
         })
         .child(icon(r.open ? "chevron-down" : "chevron-right", S.iconXs, t.dim))

@@ -228,7 +228,7 @@ class ScopePicker(unittest.TestCase):
         with open(HOTKEYS, encoding="utf-8") as f:
             src = f.read()
         self.assertIn("this.scope = DEFAULT_SCOPE", src)
-        self.assertNotIn('ls("scope"', src)
+        self.assertNotIn('lsGet("scope"', src)
         self.assertNotIn('lsSet("scope"', src)
 
     def test_every_scope_says_in_plain_words_when_its_keys_work(self):

@@ -23,6 +23,7 @@ import {
   normHidden, isMachineHidden, isSpaceHidden, isTabHidden, getHidden,
   agentAttention, effectiveStatus, attentionRank, attentionCounts, isNeedsYou, isDismissed, dismissStamp, getDismissed, setDismissed,
   pruneDismissedNow, terminalsByAddress,
+  splitCmd, lsGet, lsSet,
 } from "./kit.js";
 
 // Sections by kit attentionRank: 4 Needs you, 3 Done, 2 Working, 1 Idle.
@@ -30,9 +31,6 @@ const IDLE = 1;
 const SECTION = { 4: "Needs you", 3: "Done", 2: "Working", 1: "Idle" };
 const SECTION_STATUS = { 4: "blocked", 3: "done", 2: "working", 1: null };
 const SORTS = [["priority", "Priority", "clock"], ["grouped", "Grouped by space", "layers"]];
-function load(k, d) { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v) ?? d; } catch { return d; } }
-function save(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* storage off */ } }
-function splitCmd(c) { const s = String(c ?? ""); const i = s.indexOf(":"); return i < 0 ? [s, ""] : [s.slice(0, i), s.slice(i + 1)]; }
 
 function duration(ms) {
   const m = Math.floor(ms / 60000);
@@ -65,9 +63,9 @@ export default class Agents extends View {
     this.w = 300;
     this.handle = cx.focus_handle();
     this.scroll = ScrollHandle.new();
-    this.changed = load("changed", {});
-    this.folded = new Set(load("folded", []));
-    this.sort = SORTS.some(([id]) => id === load("sort", "priority")) ? load("sort", "priority") : "priority";
+    this.changed = lsGet("changed", {});
+    this.folded = new Set(lsGet("folded", []));
+    this.sort = SORTS.some(([id]) => id === lsGet("sort", "priority")) ? lsGet("sort", "priority") : "priority";
     this.cursor = null; // an agent address
     this.kbd = false;
     this.hovered = null;
@@ -87,7 +85,7 @@ export default class Agents extends View {
     const addr = arg || this.cursor;
     switch (verb) {
       case "focus": this.handle.focus(); this.kbd = true; if (!this.cursor) this.cursor = this.order[0] ?? null; break;
-      case "sort": if (SORTS.some(([id]) => id === arg)) { this.sort = arg; save("sort", arg); } break;
+      case "sort": if (SORTS.some(([id]) => id === arg)) { this.sort = arg; lsSet("sort", arg); } break;
       case "next": this.step(1); break;
       case "prev": this.step(-1); break;
       case "open": this.openAgent(addr); break;
@@ -104,7 +102,7 @@ export default class Agents extends View {
       default: console.log(`ob-agents: unknown command ${c}`);
     }
   }
-  toggleFold(id) { this.folded.has(id) ? this.folded.delete(id) : this.folded.add(id); save("folded", [...this.folded]); }
+  toggleFold(id) { this.folded.has(id) ? this.folded.delete(id) : this.folded.add(id); lsSet("folded", [...this.folded]); }
   step(d) {
     if (!this.order.length) return;
     const i = this.order.indexOf(this.cursor);
@@ -144,7 +142,7 @@ export default class Agents extends View {
     if (!dirty) return;
     const listed = new Set(list.map((a) => a.address));
     for (const [k, c] of Object.entries(this.changed)) if (!listed.has(k) && now - c.at > 30 * 86400000) delete this.changed[k];
-    save("changed", this.changed);
+    lsSet("changed", this.changed);
   }
 
   menu(addr) {

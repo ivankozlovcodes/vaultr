@@ -9,6 +9,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from node_stub import KIT_HELPERS_JS
 
 ROOT = home_guard.ROOT
 ROWS = Path(ROOT, "mods", "ob-outline", "rows.js")
@@ -1071,13 +1072,13 @@ def run_outline_panel(body, state):
             "export const tabLabel = (t) => t?.name ?? '';\n"
             "export const cleanTitle = (s) => String(s ?? '').trim();\n"
             "export const sessionTitleOf = (a) => S_DATA.sessionTitles?.[a] ?? null;\n"
-            "export const tilde = (p) => String(p ?? '');\n",
+            "export const tilde = (p) => String(p ?? '');\n"
+            + KIT_HELPERS_JS,
             encoding="utf-8",
         )
         Path(folder, "obc.js").write_text(
             f"const S_DATA = {json.dumps(state)};\n"
             "export const MONO = 'monospace';\n"
-            "export const splitCmd = (c) => [c, ''];\n"
             "export const sessionOf = (a) => S_DATA.sessions?.[a] ?? null;\n"
             "export const placedSessionOf = (a) => S_DATA.placed?.[a] ?? null;\n"
             "export const inspected = () => ({ address: null, pinned: false });\n"

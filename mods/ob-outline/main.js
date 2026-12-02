@@ -25,9 +25,10 @@ import {
   programIcon, feed, provider, machineLabel, machineOf, ago, dur, fmtTokens, fmtCost, takeFocus,
   isBookmarked, toggleBookmark, isShown, base, stop, feedLine, paneLabelOf, tabLabel, cleanTitle, liveTitleOf,
   sessionTitleOf, tilde,
+  splitCmd, lsGet, lsSet,
 } from "./kit.js";
 import {
-  MONO, splitCmd, sessionOf, placedSessionOf, inspected, inspect, revealTerminal, runTitle, shortModel, runWhen, currentStep, lastTool,
+  MONO, sessionOf, placedSessionOf, inspected, inspect, revealTerminal, runTitle, shortModel, runWhen, currentStep, lastTool,
   runMeta, stepTranscript, allSubagents, openViewer, openAttach, copied, lines,
 } from "./obc.js";
 import { Viewer } from "./viewer.js";
@@ -36,19 +37,17 @@ import { listedTerminals, parentAddr, parentMap } from "./terminals.js";
 import { paneAgents, onMachine, liveCount, sessionGroups, keepLiveAncestors, nestItems } from "./tree.js";
 import { resolveKey, transcriptPlan, attachPlan, attachStep, ATTACH_WAIT, detachItem } from "./actions.js";
 
-const load = (k, d) => { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch { return d; } };
-const save = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* storage unavailable: keep in memory */ } };
 
 class Panel {
   init(cx) {
     this.handle = cx.focus_handle();
     this.scroll = ScrollHandle.new();
-    this.open = new Set(load("open", []));
-    const f = load("filter", {});
+    this.open = new Set(lsGet("open", []));
+    const f = lsGet("filter", {});
     this.liveOnly = Boolean(f.liveOnly);
     this.machine = typeof f.machine === "string" ? f.machine : null;   // null = all
-    this.scope = load("scope", "tab") === "all" ? "all" : "tab";
-    this.folded = new Set(load("folded", []));
+    this.scope = lsGet("scope", "tab") === "all" ? "all" : "tab";
+    this.folded = new Set(lsGet("folded", []));
     this.cursor = null;     // item key under the keyboard cursor
     this.w = 0;
     this.sessionSupport = {}; // "<machine>:<prog>" -> true/false: accepts --session there
@@ -60,10 +59,10 @@ class Panel {
   }
 
   persist() {
-    save("open", [...this.open].slice(-80));
-    save("filter", { liveOnly: this.liveOnly, machine: this.machine });
-    save("scope", this.scope);
-    save("folded", [...this.folded]);
+    lsSet("open", [...this.open].slice(-80));
+    lsSet("filter", { liveOnly: this.liveOnly, machine: this.machine });
+    lsSet("scope", this.scope);
+    lsSet("folded", [...this.folded]);
   }
 
   // ---------------------------------------------------------------- lookups

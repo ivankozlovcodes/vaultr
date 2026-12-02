@@ -9,6 +9,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from node_stub import KIT_HELPERS_JS
 
 ROOT = home_guard.ROOT
 MOD = Path(ROOT, "mods", "ob-props")
@@ -422,13 +423,13 @@ class PropsDragPaths(unittest.TestCase):
                 "export const subagentCounts = () => ({ live: 0, total: 0 });\n"
                 "export const feedLine = () => null;\n"
                 "export const parentAddrOf = () => null;\n"
-                "export const tabLabel = (tab) => tab?.name ?? '';\n",
+                "export const tabLabel = (tab) => tab?.name ?? '';\n"
+                + KIT_HELPERS_JS,
                 encoding="utf-8",
             )
             (mod_dir / "obc.js").write_text(
                 'import { state } from "./herdr.js";\n'
                 "export const MONO = 'mono';\n"
-                "export const splitCmd = (c) => [c, ''];\n"
                 "export const sessionOf = () => state.session;\n"
                 "export const inspected = () => state.inspected;\n"
                 "export const inspect = () => {};\n"

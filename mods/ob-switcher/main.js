@@ -23,6 +23,7 @@ import {
   provider, bookmarks, VIEWS, findNode, current, chordParts, kbd,
   normHidden, isSpaceHidden, isTabHidden, patchHidden, updateHidden, getHidden, parentAddrOf,
   terminalsByAddress, tabAttention, spaceAttention, getDismissed,
+  lsGet, lsSet,
 } from "./kit.js";
 import { commandRows, VAULTR_COMMANDS } from "./commands.js";
 import { switcherFuzzy } from "./fuzzy_match.js";
@@ -33,8 +34,6 @@ const ROW_H = 34;
 const HEAD_H = 28;
 const MAX_RECENT = 10;
 
-const ls = (k, d) => { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch { return d; } };
-const lsSet = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* storage unavailable */ } };
 const q = (s) => `“${s}”`;
 
 export default class Switcher extends View {
@@ -46,7 +45,7 @@ export default class Switcher extends View {
     this.query = "";
     this.at = 0;
     this.width = 0;
-    this.recent = ls("recent", []).filter((k) => typeof k === "string");
+    this.recent = lsGet("recent", []).filter((k) => typeof k === "string");
     this.scroll = ScrollHandle.new();
     this.handle = cx.focus_handle();
     this.keysSig = "";

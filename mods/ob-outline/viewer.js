@@ -15,8 +15,8 @@
 import { div } from "gpui-kit";
 import { v_flex, h_flex, TextView, v_virtual_list, VirtualListScrollHandle, Scrollbar } from "gpui-base";
 import { props, exec, run, closeOverlay, settings, focused, terminals, spaces, notify, keys } from "herdr";
-import { S, tc, icon, iconButton, alpha, ago, machineLabel, tilde, base, provider, statusMark, normStatus, stop, current } from "./kit.js";
-import { MONO, splitCmd, copied, revealTerminal, placedSessionOf } from "./obc.js";
+import { S, tc, icon, iconButton, alpha, ago, machineLabel, tilde, base, provider, statusMark, normStatus, stop, current, splitCmd } from "./kit.js";
+import { MONO, copied, revealTerminal, placedSessionOf } from "./obc.js";
 import { escapeOwner, moveTarget, keepTarget, DETACH_ICON, DETACH_POPUP_TIP } from "./actions.js";
 import { endStep, rowHeights } from "./tail.js";
 
