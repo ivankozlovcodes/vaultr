@@ -401,6 +401,20 @@ class SessionTitles(unittest.TestCase):
                        'return ["tab-1", "tab-2", "tab-3", "tab-4"].map((t) => m.get(t) ?? []);')
         self.assertEqual(r, [["Billing Migration"], [], [], ["Refactor Engine"]])
 
+    def test_a_shell_panes_folder_is_searchable_when_the_shell_sets_no_title(self):
+        # Panels name a shell pane by its folder (kit paneLabel). A shell that never sets a terminal title (plain
+        # bash, zsh) must still be found by that folder, also in a tab that was renamed.
+        r = run_titles('const tabOf = new Map([["t-1", "tab-1"], ["t-2", "tab-2"], ["t-3", "tab-3"]]);'
+                       'const m = T.sessionTitles(tabOf, {'
+                       '  home: "/srv/people/someone",'
+                       '  terminals: [{ address: "t-1", title: "" }, { address: "t-2", title: "" }, { address: "t-3", title: "" }],'
+                       '  panes: [{ tab: "tab-1", terminal: "t-1", cwd: "/usr/share", program: { name: "bash", shell: true } },'
+                       '          { tab: "tab-2", terminal: "t-2", cwd: "/srv/people/someone/git/vaultr", program: { name: "zsh", shell: true } },'
+                       '          { tab: "tab-3", terminal: "t-3", cwd: "/srv/build", program: { name: "Claude Code", agent: true } }],'
+                       '});'
+                       'return ["tab-1", "tab-2", "tab-3"].map((t) => m.get(t) ?? []);')
+        self.assertEqual(r, [["/usr/share"], ["~/git/vaultr"], []])
+
     def test_bestTitle_returns_the_matching_title(self):
         r = run_titles('return T.bestTitle("herdr-trials", ["Claude Code", "herdr-trials"], SUB);')
         self.assertEqual(r["title"], "herdr-trials")
@@ -487,6 +501,7 @@ class OverlayKeyContext(unittest.TestCase):
                 "export const terminals = () => [];\n"
                 "export const layout = () => null;\n"
                 "export const layouts = () => ['vaultr'];\n"
+                "export const home = () => '/srv/people/someone';\n"
                 "export const settings = () => ({ zoom: 1 });\n"
                 "export const commands = () => [];\n"
                 "export const keys = () => state.keys;\n"
@@ -774,6 +789,7 @@ class SessionsModeAndFullSearch(unittest.TestCase):
                 "export const terminals = () => [{ address: 't1', title: 'LLM-Wiki Resources', state: 'live' }];\n"
                 "export const layout = () => ({ id: 'root', children: [{ id: 'ob-search', type: 'block' }, { id: 'ob-sessions', type: 'block' }] });\n"
                 "export const layouts = () => ['vaultr'];\n"
+                "export const home = () => '/srv/people/someone';\n"
                 "export const settings = () => ({ zoom: 1 });\n"
                 "export const commands = () => [];\n"
                 "export const keys = () => [];\n"

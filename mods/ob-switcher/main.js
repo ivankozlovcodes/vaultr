@@ -16,7 +16,7 @@ import { View, div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, ScrollHandle, Scrollbar } from "gpui-base";
 import {
   props, run, closeOverlay, nextCommand, shared, spaces, panes, agents, terminals, layout, layouts, settings, commands, keys,
-  window as appWindow,
+  home, window as appWindow,
 } from "herdr";
 import {
   S, tc, alpha, icon, programIcon, avatar, statusMark, highlight, machineLabel, tabLabel, paneLabelOf, liveTitleOf,
@@ -187,7 +187,7 @@ export default class Switcher extends View {
     const tabText = (tb) => tabLabel(tb, ps);
     const ctxOf = (s) => (s ? `${machineLabel(s.machine)} / ${s.name}` : "");
     // The session titles each tab holds (its panes', agents' and terminals' titles, plus provider session names).
-    const titles = sessionTitles(new Map([...where].map(([addr, w]) => [addr, w.tab.id])), { agents: ag, terminals: terms, sessions: provider.sessions(), panes: ps });
+    const titles = sessionTitles(new Map([...where].map(([addr, w]) => [addr, w.tab.id])), { agents: ag, terminals: terms, sessions: provider.sessions(), panes: ps, home: home() });
     const h = normHidden(shared("ob.hidden") ?? getHidden());
     const tmap = terminalsByAddress(terms);
     const dis = getDismissed();
