@@ -17,12 +17,14 @@
 //   bind:<action>@<chord>  remove:<action>@<chord>  restore:<action>
 //   reassign  cancel             answer a conflict ("Ctrl+B is already X")
 //   window-buttons:<auto|always|never>   give-back:<chord>   focus
-//   dump[:<section>]             log keys() for a section (what Herdr really uses) to stdout
+//   dump[:<section>|:*]          log keys() for a section (what Herdr really uses) to stdout; `*`: every section
+//   state[:<action>]             log what the tab shows now (scope, filter, listed rows, footer; with an action,
+//                                that row's keys, warnings and buttons) to stdout. Test hook (test/e2e).
 
 import { div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, ScrollHandle, Scrollbar } from "gpui-base";
 import { keys, appHome, readTextFile, writeTextFile, shared, setShared, settings, window as appWindow } from "herdr";
-import { S, tc, alpha, icon, iconButton, chordParts, openMenu, tilde } from "./kit.js";
+import { S, tc, alpha, icon, iconButton, chordParts, openMenu, tilde, mark } from "./kit.js";
 import { menuAnchor } from "./menu_anchor.js";
 import { parseKeys, applyEdit, moveKey, effectivePairs, canon, writeForm, captureKeystroke, captureBindings, boundElsewhere, DEFAULT_SCOPE, scopeInfo, scopeWarning, listedIn, panelOnlyTag } from "./keysfile.js";
 import { registry, GROUPS, LAYOUT_SCOPE, SESSIONS_SCOPE, defaultsIn, chainOf, scopeTitle, scopeShort, scopeWhere, titleFor } from "./registry.js";
@@ -37,7 +39,7 @@ const SCOPE_ABOUT = {
 const ASSIGNED = [["all", "All"], ["assigned", "Assigned"], ["unassigned", "Unassigned"]];
 const WINDOW_BUTTONS = [["auto", "Automatic"], ["always", "Always"], ["never", "Never"]];
 const VERBS = new Set(["focus", "section", "scope", "filter", "assigned", "capture", "key", "bind", "remove", "restore",
-  "reassign", "cancel", "window-buttons", "give-back", "dump"]);
+  "reassign", "cancel", "window-buttons", "give-back", "dump", "state"]);
 // Keys programs rely on (AGENTS.md "Keys"), named so a warning can say what is lost.
 const PROGRAM_CTRL = {
   a: "start of line", b: "cursor back / tmux prefix", c: "interrupt", d: "end of input", e: "end of line",
@@ -266,8 +268,16 @@ class Hotkeys {
       const sec = arg || this.scope;
       let all = [];
       try { all = keys() ?? []; } catch { all = []; }
+      if (sec === "*") {
+        const by = {};
+        for (const k of all) (by[k.section] ??= []).push([k.keys, k.action]);
+        console.log(`ob-settings: keys() *: ${JSON.stringify(by)}`);
+        return;
+      }
       console.log(`ob-settings: keys() ${sec}: ${JSON.stringify(all.filter((k) => k.section === sec).map((k) => [k.keys, k.action]))}`);
+      return;
     }
+    if (verb === "state") console.log(`ob-settings: state ${JSON.stringify(this.snapshot(arg))}`);
   }
 
   setScope(s) {
@@ -490,6 +500,90 @@ class Hotkeys {
     return this.listItems(rows).findIndex((it) => it.row?.action === action);
   }
 
+  // What a row shows besides its chips: whether Restore is offered, and the lines under it. The row view and the
+  // `state` test hook both read this, so a test sees what the person sees.
+  rowModel(r) {
+    const S_ = this.scope;
+    const capturing = this.capture === r.action;
+    const editable = this.canEdit();
+    const own = r.chips.filter((c) => c.kind === "own");
+    const d = defaultsIn(r, S_);
+    const sorted = (list) => list.map(canon).sort().join("|");
+    const sameAsDefault = d !== undefined && sorted(own.map((c) => c.chord)) === sorted(d);
+    const showRestore = d !== undefined && !sameAsDefault;
+    const warns = [];
+    if (r.missingArg && own.length) {
+      warns.push({ tone: "blocked", text: `Requires "${r.missingArg}" argument (cannot run as written). Remove this key or bind a specific command.` });
+    }
+    for (const c of r.chips) {
+      if (c.kind === "pending") warns.push({ tone: "blocked", text: `${label(c.chord)} is already ${c.conflictTitles.join(", ")} ${scopeWhere(S_)}.`, pending: true });
+      else if (c.conflict?.length) {
+        const asked = this.pending && c.conflict.includes(this.pending.action) && canon(this.pending.chord) === canon(c.chord);
+        warns.push({ tone: "blocked", text: asked ? `${label(c.chord)} is being assigned to ${c.conflictTitles.join(", ")}` : `${label(c.chord)} is also ${c.conflictTitles.join(", ")}` });
+      }
+      else if (c.shadowed) warns.push({ tone: "blocked", text: `${label(c.chord)} is listed twice in keys.json; the later entry wins` });
+      else if (c.over) warns.push({ tone: "dim", text: `${label(c.chord)} (${scopeShort(c.from)}) is used by ${c.overTitle} ${scopeWhere(c.over.section)}` });
+    }
+    // A key of another command that only lives in a panel: tagged, with a move to the Vaultr layout.
+    if (scopeWarning(S_, r.action) && (own.length || capturing || this.pending?.action === r.action)) {
+      warns.push({ tone: "warn", text: scopeWarning(S_, r.action).text, moveAll: editable ? own.map((c) => c.chord) : [], button: "Add to Vaultr layout" });
+    }
+    for (const e of r.elsewhere ?? []) {
+      const tag = panelOnlyTag(e.section, r.action);
+      if (tag) warns.push({ tone: "warn", text: `${label(e.chord)} · ${tag.text}`, moveFrom: editable ? { section: e.section, chord: e.chord } : null, button: "Move to Vaultr layout" });
+      else warns.push({ tone: "dim", text: `${label(e.chord)} also runs it ${scopeWhere(e.section)}` });
+    }
+    return { capturing, editable, own, d, showRestore, warns };
+  }
+
+  footerText() {
+    const n = this.notice;
+    const fresh = Boolean(n && Date.now() - n.at < 60000);
+    const text = this.busy ? "Saving…" : this.capture ? `Press the keys for ${this.titleOf(this.capture, registry())} · Esc cancels · Backspace clears`
+      : fresh ? n.text : `Changes are saved to ${tilde(KEYS_PATH())} at once`;
+    return { fresh, text };
+  }
+
+  // TEST HOOK (`state[:<action>]`): the tab as it is drawn now. With an action, that row in full.
+  snapshot(action) {
+    const secs = this.sections();
+    const { rows, total } = this.rows(secs);
+    const out = {
+      section: this.section, scope: this.scope, filter: this.filter, assigned: this.assigned, showAll: this.showAll,
+      capture: this.capture, held: this.liveMods ?? null, pending: this.pending, banner: this.banner,
+      parseError: this.parseError, keysError: this.keysError, busy: this.busy, editable: this.canEdit(),
+      footer: this.footerText().text, total, shown: rows.length, rows: rows.map((r) => r.action), row: null,
+    };
+    if (action) {
+      const r = rows.find((x) => x.action === action);
+      if (r) {
+        const m = this.rowModel(r);
+        out.row = {
+          action: r.action, title: r.title, group: r.group, restore: m.showRestore && m.editable,
+          chips: r.chips.map((c, i) => ({
+            id: c.kind === "pending" ? `hk-c-${r.action}-99` : `hk-c-${r.action}-${i}`, kind: c.kind, chord: c.chord, label: label(c.chord),
+            from: c.from ?? null, over: c.over?.action ?? null, conflict: c.conflict ?? [], shadowed: Boolean(c.shadowed),
+            removable: this.removable(c, m.editable),
+          })),
+          warns: m.warns.map((w, i) => ({ id: `hk-w-${r.action}-${i}`, tone: w.tone, text: w.text, button: w.pending ? "Reassign" : (w.moveAll?.length || w.moveFrom) ? w.button : null })),
+        };
+      }
+    }
+    return out;
+  }
+
+  // Whether a chip has an x.
+  removable(c, editable) {
+    return c.kind === "own" && editable;
+  }
+
+  // The capture chip's text: the modifiers held so far, as this platform names them.
+  captureChipText() {
+    const m = this.liveMods;
+    const held = m ? [m.control && modName("ctrl"), m.alt && modName("alt"), m.shift && modName("shift"), m.platform && modName("cmd")].filter(Boolean) : [];
+    return held.length ? `${held.join(" + ")} + …` : "Press a key…";
+  }
+
   // ---------------------------------------------------------------- render
   // The tab's content, drawn inside ob-settings' content area (which gives it the full height).
   body(t, cx) {
@@ -501,7 +595,7 @@ class Hotkeys {
       this.keysSig = sig;
       if (!first && !this.busy) cx.timer.after(0, (cx) => { cx.spawn(async (cx) => { await this.load(); cx.notify(); }); });
     }
-    let root = v_flex().id("hk-body").flex_1().min_h(0).track_focus(this.handle).text_color(t.foreground)
+    let root = mark(v_flex().id("hk-body"), "hk-body").flex_1().min_h(0).track_focus(this.handle).text_color(t.foreground)
       .on_size_change((s, cx) => { const w = s.width / (settings().zoom || 1); if (Math.abs(w - this.width) > 1) { this.width = w; cx.notify(); } })
       .on_key_down((e, cx) => this.onKey(e, cx))
       .on_modifiers_changed((e, cx) => { if (this.capture) { this.liveMods = e.modifiers; cx.notify(); } });
@@ -533,7 +627,7 @@ class Hotkeys {
 
   subnav(t) {
     const seg = (id, items, cur, onPick) => h_flex().flex_none().h(26).p(2).gap(2).rounded(S.radiusLg).bg(t.background).border_1().border_color(t.input)
-      .children(items.map(([k, text]) => h_flex().id(`${id}-${k}`).h_full().px(10).rounded(S.radius).items_center().text_size(S.textSm).cursor_pointer()
+      .children(items.map(([k, text]) => mark(h_flex().id(`${id}-${k}`), `${id}-${k}`).h_full().px(10).rounded(S.radius).items_center().text_size(S.textSm).cursor_pointer()
         .text_color(k === cur ? t.foreground : t.muted).when(k === cur, (el) => el.bg(t.selected).font_medium())
         .when(k !== cur, (el) => el.hover((s) => s.bg(t.hover).text_color(t.foreground)))
         .on_click((_e, cx) => onPick(k, cx)).child(text)));
@@ -549,7 +643,7 @@ class Hotkeys {
     else if (this.keysError) text = `Herdr can't use keys.json: ${this.keysError}. Editing is off until it is fixed.`;
     else { level = this.banner.level; text = this.banner.text; }
     const c = level === "warn" ? t.working : t.blocked;
-    return h_flex().id("hk-banner").flex_none().mx(20).mb(10).px(10).py(7).gap(8).items_start().rounded(S.radiusLg)
+    return mark(h_flex().id("hk-banner"), "hk-banner").flex_none().mx(20).mb(10).px(10).py(7).gap(8).items_start().rounded(S.radiusLg)
       .bg(alpha(c, 0.12)).border_1().border_color(alpha(c, 0.5)).text_size(S.textSm).text_color(t.foreground)
       .child(icon(level === "warn" ? "alert" : "circle-x", S.iconSm, c))
       .child(div().flex_1().min_w(0).child(text))
@@ -558,7 +652,7 @@ class Hotkeys {
   }
 
   groupHead(t, it) {
-    return h_flex().id(`hk-g-${it.head}`).flex_none().h(34).px(20).pt(10).gap(8).items_center()
+    return mark(h_flex().id(`hk-g-${it.head}`), `hk-g-${it.head}`).flex_none().h(34).px(20).pt(10).gap(8).items_center()
       .text_size(S.textXs).font_semibold().text_color(t.dim)
       .child(div().child(it.head.toUpperCase()))
       .child(div().font_normal().child(String(it.count)));
@@ -581,11 +675,11 @@ class Hotkeys {
     const items = this.listItems(rows);
     const scopes = this.scopes(secs);
     const seg = h_flex().flex_none().h(28).p(2).gap(2).rounded(S.radiusLg).bg(t.background).border_1().border_color(t.input)
-      .children(ASSIGNED.map(([k, text]) => h_flex().id(`as-${k}`).h_full().px(9).rounded(S.radius).items_center().text_size(S.textSm).cursor_pointer()
+      .children(ASSIGNED.map(([k, text]) => mark(h_flex().id(`as-${k}`), `as-${k}`).h_full().px(9).rounded(S.radius).items_center().text_size(S.textSm).cursor_pointer()
         .text_color(k === this.assigned ? t.foreground : t.muted).when(k === this.assigned, (el) => el.bg(t.selected).font_medium())
         .when(k !== this.assigned, (el) => el.hover((s) => s.bg(t.hover).text_color(t.foreground)))
         .on_click((_e, cx) => { this.assigned = k; cx.notify(); }).child(text)));
-    const scopeBtn = h_flex().id("hk-scope").flex_none().h(28).px(10).gap(6).items_center().rounded(S.radiusLg).border_1().border_color(t.input)
+    const scopeBtn = mark(h_flex().id("hk-scope"), "hk-scope").flex_none().h(28).px(10).gap(6).items_center().rounded(S.radiusLg).border_1().border_color(t.input)
       .bg(t.background).text_size(S.textSm).cursor_pointer().hover((s) => s.bg(t.hover))
       .tooltip("Which keys.json section you see and edit")
       // The menu opens under this button (its bounds, taken on press), not at the pointer.
@@ -594,7 +688,7 @@ class Hotkeys {
       .child(icon("layers", S.iconSm, t.muted))
       .child(div().text_color(t.foreground).child(scopeTitle(this.scope)))
       .child(icon("chevron-down", S.iconXs, t.dim));
-    const filterBox = h_flex().id("hk-filter").flex_1().min_w(120).h(28).px(8).gap(6).items_center().rounded(S.radiusLg).bg(t.background)
+    const filterBox = mark(h_flex().id("hk-filter"), "hk-filter").flex_1().min_w(120).h(28).px(8).gap(6).items_center().rounded(S.radiusLg).bg(t.background)
       .border_1().border_color(this.inputFocused && !this.capture ? alpha(t.accent, 0.8) : t.input)
       .child(icon("search", S.iconSm, t.dim))
       .child(div().flex_1().min_w(0).child(Input.new(this.input).h_full().text_size(S.text).text_color(t.foreground)))
@@ -615,7 +709,7 @@ class Hotkeys {
       .when(Boolean(this.parseError || this.keysError || this.banner), (el) => el.child(this.bannerRow(t)))
       .child(div().flex_none().h(1).bg(t.border))
       .child(div().flex_1().min_h(0).relative()
-        .child(v_flex().id("hk-list").size_full().overflow_y_scroll().track_scroll(this.scroll).pb(8)
+        .child(mark(v_flex().id("hk-list"), "hk-list").size_full().overflow_y_scroll().track_scroll(this.scroll).pb(8)
           .children(items.length ? items.map((it) => (it.head ? this.groupHead(t, it) : this.row(t, it.row, all))) : [this.empty(t)]))
         .child(Scrollbar.vertical("hk-list").absolute().inset_0()))
       .child(this.footer(t));
@@ -623,46 +717,18 @@ class Hotkeys {
 
   row(t, r, all) {
     const S_ = this.scope;
-    const capturing = this.capture === r.action;
-    const editable = this.canEdit();
-    const own = r.chips.filter((c) => c.kind === "own");
-    const d = defaultsIn(r, S_);
-    const sorted = (list) => list.map(canon).sort().join("|");
-    const sameAsDefault = d !== undefined && sorted(own.map((c) => c.chord)) === sorted(d);
-    const showRestore = d !== undefined && !sameAsDefault;
-    const warns = [];
-    if (r.missingArg && own.length) {
-      warns.push({ tone: "blocked", text: `Requires "${r.missingArg}" argument (cannot run as written). Remove this key or bind a specific command.` });
-    }
-    for (const c of r.chips) {
-      if (c.kind === "pending") warns.push({ tone: "blocked", text: `${label(c.chord)} is already ${c.conflictTitles.join(", ")} ${scopeWhere(S_)}.`, pending: true });
-      else if (c.conflict?.length) {
-        const asked = this.pending && c.conflict.includes(this.pending.action) && canon(this.pending.chord) === canon(c.chord);
-        warns.push({ tone: "blocked", text: asked ? `${label(c.chord)} is being assigned to ${c.conflictTitles.join(", ")}` : `${label(c.chord)} is also ${c.conflictTitles.join(", ")}` });
-      }
-      else if (c.shadowed) warns.push({ tone: "blocked", text: `${label(c.chord)} is listed twice in keys.json; the later entry wins` });
-      else if (c.over) warns.push({ tone: "dim", text: `${label(c.chord)} (${scopeShort(c.from)}) is used by ${c.overTitle} ${scopeWhere(c.over.section)}` });
-    }
-    // A key of another command that only lives in a panel: tagged, with a move to the Vaultr layout.
-    if (scopeWarning(S_, r.action) && (own.length || capturing || this.pending?.action === r.action)) {
-      warns.push({ tone: "warn", text: scopeWarning(S_, r.action).text, moveAll: editable ? own.map((c) => c.chord) : [], button: "Add to Vaultr layout" });
-    }
-    for (const e of r.elsewhere ?? []) {
-      const tag = panelOnlyTag(e.section, r.action);
-      if (tag) warns.push({ tone: "warn", text: `${label(e.chord)} · ${tag.text}`, moveFrom: editable ? { section: e.section, chord: e.chord } : null, button: "Move to Vaultr layout" });
-      else warns.push({ tone: "dim", text: `${label(e.chord)} also runs it ${scopeWhere(e.section)}` });
-    }
+    const { capturing, editable, own, d, showRestore, warns } = this.rowModel(r);
     const narrow = this.width > 0 && this.width < 640;
     const shown = JSON.stringify(r.action).slice(1, -1); // control chars as \u0017, like keys.json
     const sub = [shown, r.when ? `when ${r.when} is shown` : null].filter(Boolean).join("  ·  ");
-    return v_flex().id(`hk-r-${r.action}`).flex_none().px(20).py(7).gap(4).border_b(1).border_color(alpha(t.border, 0.6))
+    return mark(v_flex().id(`hk-r-${r.action}`), `hk-r-${r.action}`).flex_none().px(20).py(7).gap(4).border_b(1).border_color(alpha(t.border, 0.6))
       .when(capturing || Boolean(this.pending?.action === r.action), (el) => el.bg(alpha(t.accent, 0.07)))
       .when(!capturing, (el) => el.hover((s) => s.bg(alpha(t.hover, 0.5))))
       .child(h_flex().gap(12).items_center().min_h(30)
         .child(v_flex().flex_1().min_w(0).gap(2)
           .child(h_flex().gap(8).items_center().min_w(0)
             .child(div().min_w(0).truncate().text_size(S.text).text_color(t.foreground).child(r.title))
-            .when(Boolean(r.obsidian) && /yours/.test(r.obsidian) && !narrow, (el) => el.child(h_flex().id(`hk-ob-${r.action}`).flex_none().h(16).px(5).rounded(4).items_center()
+            .when(Boolean(r.obsidian) && /yours/.test(r.obsidian) && !narrow, (el) => el.child(mark(h_flex().id(`hk-ob-${r.action}`), `hk-ob-${r.action}`).flex_none().h(16).px(5).rounded(4).items_center()
               .bg(alpha(t.accent, 0.12)).text_size(10).font_medium().text_color(t.accent).tooltip(`Same key as your Obsidian: ${r.obsidian}`).child("Obsidian"))))
           .child(div().min_w(0).truncate().text_size(S.textXs).text_color(t.dim).child(sub)))
         .child(h_flex().flex_none().max_w(narrow ? 260 : 440).flex_wrap().justify_end().gap(6).items_center()
@@ -680,7 +746,7 @@ class Hotkeys {
             : iconButton({ id: `hk-add-${r.action}`, icon: "plus", size: 24, iconSize: S.iconSm, disabled: !editable,
               tip: editable ? `Add a key ${scopeWhere(S_)}` : "keys.json can't be edited right now",
               onClick: (_e, cx) => { this.startCapture(r.action); cx.notify(); } }))))
-      .children(warns.map((w, i) => h_flex().id(`hk-w-${r.action}-${i}`).gap(8).items_center().pl(0).text_size(S.textXs)
+      .children(warns.map((w, i) => mark(h_flex().id(`hk-w-${r.action}-${i}`), `hk-w-${r.action}-${i}`).gap(8).items_center().pl(0).text_size(S.textXs)
         .text_color(w.tone === "blocked" ? t.blocked : w.tone === "warn" ? t.working : t.dim)
         .child(icon(w.tone === "dim" ? "info" : "alert", S.iconXs, w.tone === "blocked" ? t.blocked : w.tone === "warn" ? t.working : t.dim))
         .child(div().min_w(0).truncate().child(w.text))
@@ -698,7 +764,7 @@ class Hotkeys {
   }
 
   smallButton(t, id, text, primary, onClick) {
-    return h_flex().id(id).flex_none().h(22).px(9).rounded(S.radius).items_center().text_size(S.textXs).font_medium().cursor_pointer()
+    return mark(h_flex().id(id), id).flex_none().h(22).px(9).rounded(S.radius).items_center().text_size(S.textXs).font_medium().cursor_pointer()
       .when(primary, (el) => el.bg(t.blocked).text_color(t.accent_foreground).hover((s) => s.opacity(0.88)))
       .when(!primary, (el) => el.border_1().border_color(t.input).text_color(t.foreground).hover((s) => s.bg(t.hover)))
       .on_click(onClick).child(text);
@@ -721,14 +787,14 @@ class Hotkeys {
     if (inherited) tips.push(c.over ? `From ${scopeTitle(c.from)}; overridden: ${scopeWhere(c.over.section)} it does ${c.overTitle}` : `From ${scopeTitle(c.from)}. Switch the scope to edit it there.`);
     if (c.term) tips.push(`In a terminal this key does ${c.termTitle}`);
     if (c.takes) tips.push(`Terminal programs don't get Ctrl+${c.takes.toUpperCase()} (${PROGRAM_CTRL[c.takes] ?? "their own use"}) while this is bound`);
-    const removable = c.kind === "own" && editable;
-    return h_flex().id(id).flex_none().h(22).pl(7).pr(removable ? 3 : 7).gap(4).rounded(5).items_center()
+    const removable = this.removable(c, editable);
+    return mark(h_flex().id(id), id).flex_none().h(22).pl(7).pr(removable ? 3 : 7).gap(4).rounded(5).items_center()
       .border_1().border_color(border).bg(bg).text_size(S.textXs).font_medium().text_color(fg)
       .when(Boolean(c.over), (el) => el.opacity(0.7))
       .when(tips.length > 0, (el) => el.tooltip(tips.join("\n")))
       .child(div().when(Boolean(c.over), (el) => el.line_through()).child(label(c.chord)))
       .when(inherited, (el) => el.child(div().text_size(10).font_normal().text_color(t.dim).child(scopeShort(c.from))))
-      .when(removable, (el) => el.child(h_flex().id(`${id}-x`).size(16).rounded(3).items_center().justify_center().cursor_pointer()
+      .when(removable, (el) => el.child(mark(h_flex().id(`${id}-x`), `${id}-x`).size(16).rounded(3).items_center().justify_center().cursor_pointer()
         .text_color(alpha(fg, 0.55)).hover((s) => s.bg(t.hover).text_color(t.foreground))
         .tooltip("Remove this key")
         .on_click((_e, cx) => { cx.stop_propagation(); this.edit({ kind: "unbind", action: r.action, chord: c.chord }, cx); cx.notify(); })
@@ -736,23 +802,18 @@ class Hotkeys {
   }
 
   captureChip(t) {
-    const m = this.liveMods;
-    const held = m ? [m.control && modName("ctrl"), m.alt && modName("alt"), m.shift && modName("shift"), m.platform && modName("cmd")].filter(Boolean) : [];
-    return h_flex().id("hk-capture").flex_none().h(22).px(8).gap(6).rounded(5).items_center()
+    return mark(h_flex().id("hk-capture"), "hk-capture").flex_none().h(22).px(8).gap(6).rounded(5).items_center()
       .border_1().border_color(alpha(t.accent, 0.9)).bg(alpha(t.accent, 0.12)).text_size(S.textXs).font_medium().text_color(t.accent)
       .tooltip("Esc cancels · Backspace clears this command's keys")
       .child(div().size(6).rounded_full().bg(t.accent).loop("opacity", { from: 0.25, to: 1, period: 900 }))
-      .child(held.length ? `${held.join(" + ")} + …` : "Press a key…");
+      .child(this.captureChipText());
   }
 
   footer(t) {
-    const n = this.notice;
-    const fresh = n && Date.now() - n.at < 60000;
-    const where = tilde(KEYS_PATH());
+    const { fresh, text } = this.footerText();
     return h_flex().flex_none().h(32).px(20).gap(10).items_center().border_t(1).border_color(t.border).text_size(S.textXs).text_color(t.dim)
       .child(this.busy ? icon("spinner", S.iconXs, t.working).spin(900) : icon(fresh ? "check" : "file-text", S.iconXs, fresh ? t.ansi2 : t.dim))
-      .child(div().flex_1().min_w(0).truncate().text_color(fresh ? t.muted : t.dim)
-        .child(this.busy ? "Saving…" : this.capture ? `Press the keys for ${this.titleOf(this.capture, registry())} · Esc cancels · Backspace clears` : fresh ? n.text : `Changes are saved to ${where} at once`))
+      .child(div().flex_1().min_w(0).truncate().text_color(fresh ? t.muted : t.dim).child(text))
       .child(div().flex_none().child("Esc to close"));
   }
 
@@ -767,7 +828,7 @@ class Hotkeys {
         .child(div().text_size(S.textSm).text_color(t.dim).child(about)))
       .child(div().flex_none().child(control));
     const seg = h_flex().h(28).p(2).gap(2).rounded(S.radiusLg).bg(t.background).border_1().border_color(t.input)
-      .children(WINDOW_BUTTONS.map(([k, text]) => h_flex().id(`wb-${k}`).h_full().px(10).rounded(S.radius).items_center().text_size(S.textSm).cursor_pointer()
+      .children(WINDOW_BUTTONS.map(([k, text]) => mark(h_flex().id(`wb-${k}`), `wb-${k}`).h_full().px(10).rounded(S.radius).items_center().text_size(S.textSm).cursor_pointer()
         .text_color(k === wb ? t.foreground : t.muted).when(k === wb, (el) => el.bg(t.selected).font_medium())
         .when(k !== wb, (el) => el.hover((s) => s.bg(t.hover).text_color(t.foreground)))
         .on_click(() => this.setWindowButtons(k)).child(text)));
@@ -777,20 +838,20 @@ class Hotkeys {
       .bg(alpha(t.working, 0.1)).text_size(S.textXs).font_medium().text_color(t.working).child(label(chord));
     const layoutSwitch = rows.find((r) => r.action === "layout.switch");
     const nextLayout = effectivePairs(this.sections().global ?? []).find((p) => p.action === "layout.switch")?.key;
-    return v_flex().id("lt-body").flex_1().min_h(0).px(20).py(8).overflow_y_scroll()
+    return mark(v_flex().id("lt-body"), "lt-body").flex_1().min_h(0).px(20).py(8).overflow_y_scroll()
       .child(div().pt(10).pb(4).text_size(S.textXs).font_semibold().text_color(t.dim).child("WINDOW"))
       .child(rowEl("Window buttons", `Minimize, maximize and close in the top-right strip. Automatic follows Herdr: ${w?.buttons ? "shown" : "hidden"} on this computer${w?.buttons ? "" : " (the window manager draws none)"}.`, seg))
       .child(div().pt(18).pb(4).text_size(S.textXs).font_semibold().text_color(t.dim).child("KEYS TAKEN FROM TERMINAL PROGRAMS"))
       .child(div().pb(6).text_size(S.textSm).text_color(t.dim).child("Plain Ctrl keys this layout uses. While they are bound, shells and editors in a terminal don't get them. Give one back to let programs have it again."))
       .children(taken.length ? taken.map((p) => {
         const ch = plainCtrl(p.key);
-        return h_flex().id(`lt-take-${p.key}`).w_full().gap(12).py(8).items_center().border_b(1).border_color(alpha(t.border, 0.6))
+        return mark(h_flex().id(`lt-take-${p.key}`), `lt-take-${p.key}`).w_full().gap(12).py(8).items_center().border_b(1).border_color(alpha(t.border, 0.6))
           .child(kbdChip(p.key))
           .child(v_flex().flex_1().min_w(0).gap(2)
             .child(div().text_size(S.text).text_color(t.foreground).truncate().child(this.titleOf(p.action, rows)))
             .child(div().text_size(S.textXs).text_color(t.dim).truncate().child(`Programs use it for: ${PROGRAM_CTRL[ch] ?? "their own shortcuts"}`)))
           .child(this.canEdit()
-            ? h_flex().id(`lt-give-${p.key}`).flex_none().h(26).px(10).rounded(S.radius).items_center().border_1().border_color(t.input)
+            ? mark(h_flex().id(`lt-give-${p.key}`), `lt-give-${p.key}`).flex_none().h(26).px(10).rounded(S.radius).items_center().border_1().border_color(t.input)
               .text_size(S.textSm).text_color(t.foreground).cursor_pointer().hover((s) => s.bg(t.hover))
               .on_click((_e, cx) => { this.giveBack(p.key, cx); cx.notify(); }).child("Give back")
             : div());

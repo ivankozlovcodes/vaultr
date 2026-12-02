@@ -322,7 +322,7 @@ export function iconButton(o) {
   const t = theme();
   const size = o.size ?? S.btn;
   const fg = o.disabled ? alpha(t.dim, 0.6) : o.active ? t.foreground : o.color ?? t.muted;
-  let el = h_flex().id(o.id).size(size).flex_none().items_center().justify_center().rounded(S.radius)
+  let el = mark(h_flex().id(o.id), o.id).size(size).flex_none().items_center().justify_center().rounded(S.radius)
     .text_color(fg)
     .when(Boolean(o.active), (e) => e.bg(t.selected))
     .on_mouse_down("left", stop)
@@ -472,6 +472,45 @@ export function openMenu(items, opts = {}) {
 
 // Copy text with a toast-free confirmation left to the caller. cx: any handler/task cx.
 export function copyText(cx, text) { cx.write_to_clipboard(String(text ?? "")); }
+
+// ---------------------------------------------------------------- where a control is (test hook)
+// The app cannot be asked where an element is drawn, so the end-to-end tests (test/e2e) could not click a control
+// without hard-coded coordinates. While locating is on, every element passed through mark() notes its box in the
+// window on each pointer move, and a mod's `where:<id>` command logs it. Off (the default), mark() returns the
+// element untouched, so nothing is added to a person's window.
+//   <mod>.locate:on    start noting boxes (the mod must draw again after this: its command loop notifies)
+//   <mod>.locate:off   stop
+//   <mod>.where:<id>   log `<mod>: where <id> {"x":…,"y":…,"w":…,"h":…}` (window pixels), or `… null` when the
+//                      element was not drawn at the last pointer move. Move the pointer first, then ask.
+const BOXES = new Map();
+let LOCATING = false;
+let LAST_MOVE = 0;
+// How long after the newest pointer move a box still counts as drawn (one move reaches every element at once).
+const SAME_MOVE_MS = 120;
+// el: a div, h_flex or v_flex (the elements that can watch the pointer).
+export function mark(el, id) {
+  if (!LOCATING || !el || typeof el.on_window_mouse_move !== "function") return el;
+  return el.on_window_mouse_move((e) => {
+    const b = e?.bounds, p = e?.position, l = e?.local_position;
+    if (!b || !p || !l) return;
+    LAST_MOVE = Date.now();
+    BOXES.set(String(id), { x: Math.round(p.x - l.x), y: Math.round(p.y - l.y), w: Math.round(b.width), h: Math.round(b.height), at: LAST_MOVE });
+  });
+}
+// A mod's command loop passes each command here first: true when it was a locate command.
+export function locateCommand(c) {
+  const s = String(c ?? "");
+  if (s === "locate:on") { LOCATING = true; BOXES.clear(); return true; }
+  if (s === "locate:off") { LOCATING = false; BOXES.clear(); return true; }
+  if (s.startsWith("where:")) {
+    const id = s.slice(6);
+    const b = BOXES.get(id);
+    const drawn = b && LAST_MOVE - b.at <= SAME_MOVE_MS;
+    console.log(`${MOD}: where ${id} ${JSON.stringify(drawn ? { x: b.x, y: b.y, w: b.w, h: b.h } : null)}`);
+    return true;
+  }
+  return false;
+}
 
 // ---------------------------------------------------------------- text and numbers
 export function ago(ms, now = Date.now()) {

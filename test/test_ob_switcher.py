@@ -607,7 +607,9 @@ class OverlayKeyContext(unittest.TestCase):
                 + "export const icon = () => proxyEl();\n"
                 + "export const kbd = () => proxyEl();\n"
                 + "export const tc = () => ({});\n"
-                + "export const alpha = () => '#000';\n",
+                + "export const alpha = () => '#000';\n"
+                + "export const mark = (el) => el;\n"
+                + "export const locateCommand = () => false;\n",
                 encoding="utf-8",
             )
             code = (

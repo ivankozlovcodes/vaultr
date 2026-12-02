@@ -8,7 +8,7 @@
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { props, run, closeOverlay, openOverlay, nextCommand, keys } from "herdr";
-import { S, icon, kbd, tc, alpha } from "./kit.js";
+import { S, icon, kbd, tc, alpha, mark, locateCommand } from "./kit.js";
 
 export default class Menu extends View {
   init(_p, cx) {
@@ -22,7 +22,8 @@ export default class Menu extends View {
       for (;;) {
         const c = await nextCommand();
         try {
-          if (c.startsWith("pick:")) this.choose(Number(c.slice(5)), cx);
+          if (locateCommand(c)) cx.notify();
+          else if (c.startsWith("pick:")) this.choose(Number(c.slice(5)), cx);
           else if (c === "close") closeOverlay(props()?.overlay);
         } catch (e) { console.log(`ob-menu: ${c} failed: ${e?.message ?? e}`); }
       }
@@ -69,7 +70,7 @@ export default class Menu extends View {
     if (this.at >= pick.length) this.at = pick.length - 1;
     const cur = pick[this.at]?.[1];
     const title = props()?.title;
-    return v_flex().id("ob-menu").key_context("ObMenu").track_focus(this.handle).w_full().min_h(0).p(5).bg(t.popover).text_size(S.text)
+    return mark(v_flex().id("ob-menu"), "ob-menu").key_context("ObMenu").track_focus(this.handle).w_full().min_h(0).p(5).bg(t.popover).text_size(S.text)
       .on_action("ob_menu.escape", () => closeOverlay(props()?.overlay))
       .on_action("ob_menu.down", (_e, cx) => { if (!pick.length) return; this.at = (this.at + 1) % pick.length; cx.notify(); })
       .on_action("ob_menu.up", (_e, cx) => { if (!pick.length) return; this.at = this.at <= 0 ? pick.length - 1 : this.at - 1; cx.notify(); })
@@ -97,7 +98,7 @@ export default class Menu extends View {
         const lead = it.dot
           ? h_flex().size(S.iconSm).flex_none().items_center().justify_center().child(div().size(7).rounded_full().bg(t[it.dot] ?? it.dot))
           : it.icon ? icon(it.icon, S.iconSm, it.disabled ? alpha(t.dim, 0.8) : it.danger ? t.blocked : t.muted) : div().w(S.iconSm).flex_none();
-        return h_flex().id(`mi-${i}`).h(30).flex_none().px(8).gap(9).rounded(S.radius).items_center().text_color(fg)
+        return mark(h_flex().id(`mi-${i}`), `mi-${i}`).h(30).flex_none().px(8).gap(9).rounded(S.radius).items_center().text_color(fg)
           .when(Boolean(it.indent), (e) => e.pl(8 + 23))
           .when(i === cur, (e) => e.bg(it.danger ? alpha(t.blocked, 0.14) : t.selected))
           .when(!it.disabled, (e) => e.cursor_pointer()

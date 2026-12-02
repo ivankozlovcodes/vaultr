@@ -15,7 +15,7 @@
 import { View, div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { props, closeOverlay, nextCommand, run, shared, setShared, keys } from "herdr";
-import { S, tc, icon, iconButton } from "./kit.js";
+import { S, tc, icon, iconButton, mark, locateCommand } from "./kit.js";
 import * as vault from "./vault.js";
 import * as feedback from "./feedback.js";
 import * as hotkeys from "./hotkeys.js";
@@ -106,6 +106,7 @@ export default class Settings extends View {
   command(c, cx) {
     const i = c.indexOf(":");
     const verb = i < 0 ? c : c.slice(0, i), arg = i < 0 ? "" : c.slice(i + 1);
+    if (locateCommand(c)) return;
     if (verb === "close") return this.dismiss();
     for (const t of TABS) if (t.mod?.command?.(this, verb, arg, cx)) return;
     if (verb === "herdr") return HERDR.action(this);
@@ -131,7 +132,7 @@ export default class Settings extends View {
       this.keysSig = sig;
       if (!first) cx.timer.after(0, (cx) => this.bindKeys(cx));
     }
-    return v_flex().id("root").key_context("ObSettings").track_focus(this.handle).size_full().min_h(0).bg(t.popover).text_color(t.foreground)
+    return mark(v_flex().id("root"), "root").key_context("ObSettings").track_focus(this.handle).size_full().min_h(0).bg(t.popover).text_color(t.foreground)
       .on_action("ob_settings.escape", (_e, cx) => this.escape(cx))
       .on_key_down((e, cx) => { if (e.key === "escape") { cx.stop_propagation(); this.escape(cx); } })
       .child(this.header(t))
@@ -152,7 +153,7 @@ export default class Settings extends View {
   nav(t, cx) {
     const item = (e) => {
       const on = !e.action && this.tabId === e.id;
-      return h_flex().id(`st-${e.id}`).h(30).flex_none().px(10).gap(8).items_center().rounded(S.radiusLg).cursor_pointer()
+      return mark(h_flex().id(`st-${e.id}`), `st-${e.id}`).h(30).flex_none().px(10).gap(8).items_center().rounded(S.radiusLg).cursor_pointer()
         .text_size(S.text).text_color(on ? t.foreground : t.muted)
         .when(on, (el) => el.bg(t.selected).font_medium())
         .when(!on, (el) => el.hover((s) => s.bg(t.hover).text_color(t.foreground)))
@@ -160,7 +161,7 @@ export default class Settings extends View {
         .child(icon(e.icon, S.iconSm, on ? t.foreground : t.dim))
         .child(div().min_w(0).truncate().child(e.title));
     };
-    return v_flex().id("st-nav").w(180).h_full().flex_none().p(10).bg(t.chrome)
+    return mark(v_flex().id("st-nav"), "st-nav").w(180).h_full().flex_none().p(10).bg(t.chrome)
       .children([v_flex().w_full().justify_start().gap(2).children([...TABS.map(item), div().h(1).my(6).bg(t.border), item(HERDR)])]);
   }
 
@@ -177,11 +178,11 @@ export default class Settings extends View {
       .child(div().pt(4).pb(10).text_size(S.textSm).text_color(t.dim).child(tab.about));
     if (tab.fill) {
       // The tab fills the height and scrolls its own list.
-      return v_flex().id("st-content").flex_1().min_w(0).h_full().min_h(0).pt(20).px(20).justify_start()
+      return mark(v_flex().id("st-content"), "st-content").flex_1().min_w(0).h_full().min_h(0).pt(20).px(20).justify_start()
         .child(head)
-        .child(v_flex().id("st-fill").flex_1().min_h(0).w_full().child(body));
+        .child(mark(v_flex().id("st-fill"), "st-fill").flex_1().min_h(0).w_full().child(body));
     }
-    return v_flex().id("st-content").flex_1().min_w(0).h_full().min_h(0).overflow_y_scroll().px(28).py(20).justify_start()
+    return mark(v_flex().id("st-content"), "st-content").flex_1().min_w(0).h_full().min_h(0).overflow_y_scroll().px(28).py(20).justify_start()
       .child(head.child(body));
   }
 }

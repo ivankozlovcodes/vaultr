@@ -580,7 +580,8 @@ class SettingsOverlayKeys(unittest.TestCase):
                 + "export const S = { text: 13, textSm: 12, textLg: 15, iconSm: 14, radiusLg: 6 };\n"
                 + "export const tc = () => ({});\n"
                 + "export const icon = () => proxyEl();\n"
-                + "export const iconButton = () => proxyEl();\n",
+                + "export const iconButton = () => proxyEl();\n"
+                + "export const mark = (el) => el;\nexport const locateCommand = () => false;\n",
                 encoding="utf-8",
             )
             Path(folder, "vault.js").write_text(
