@@ -186,3 +186,23 @@ class Safety(HotkeysCase):
         self.hk.wait_idle(30)
         self.assertEqual(problems, [])
         self.assertTrue(self.hk.is_open())
+
+    def test_opening_a_sidebar_panel_does_not_steal_capture_focus(self):
+        """sidebar panel opened while a row waits for keys | capture keeps keyboard focus; plain letter warns and valid chord saves"""
+        self.hk.add(UNBOUND)
+        self.app.do("ob-tabs.open:ob-props")
+        time.sleep(0.35)
+        self.hk.press("y")
+        st = self.app.wait(lambda: (lambda s: s if s["banner"] else None)(self.hk.state()), "plain letter warning after sidebar open", 4.0)
+        self.assertEqual(st["capture"], UNBOUND)
+        self.hk.press("ctrl-alt-y")
+        self.hk.wait_idle()
+        self.edited(added=[entry("ctrl-alt-y", UNBOUND)])
+        self.assertEqual(self.own(UNBOUND), ["ctrl-alt-y"])
+
+    def test_focusing_filter_while_capturing_ends_capture(self):
+        """clicking Filter while a row waits for keys | capture ends cleanly instead of staying stuck while typing"""
+        self.hk.add(LEFT)
+        self.hk.click("hk-filter")
+        self.app.wait(lambda: self.hk.state()["capture"] is None, "capture to end when Filter takes focus", 4.0)
+        self.unchanged()

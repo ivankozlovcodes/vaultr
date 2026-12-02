@@ -85,6 +85,8 @@ For every edit scenario, three checks run: exact `keys.json` line diff (plus val
 | + on a second row while the first waits | only the second row waits; the key goes to it | `test_hotkeys_dialog.Safety.test_plus_on_another_row_moves_the_capture` |
 | Layout sub-tab, or another scope, while a row waits | the capture ends; a chord then runs its command | `test_hotkeys_dialog.Safety.test_switching_sub_tab_or_scope_ends_the_capture` |
 | every chord of the fixture (all four sections), pressed while a row waits | each is taken by the row (saved, asked about, or refused with a reason); no command runs; the dialog stays open | `test_hotkeys_dialog.Safety.test_no_bound_chord_runs_a_command_while_a_row_waits` |
+| sidebar panel opened while a row waits for keys | capture keeps keyboard focus; plain letter warns and valid chord saves | `test_hotkeys_dialog.Safety.test_opening_a_sidebar_panel_does_not_steal_capture_focus` |
+| clicking Filter while a row waits for keys | capture ends cleanly instead of staying stuck while typing | `test_hotkeys_dialog.Safety.test_focusing_filter_while_capturing_ends_capture` |
 
 ## Unsetting a default / inherited key (`test_hotkeys_unset.py`)
 
