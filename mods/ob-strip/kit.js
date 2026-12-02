@@ -47,6 +47,10 @@ import {
   mKeyOf, normHidden, isMachineHidden, isSpaceHidden, isTabHidden, patchHidden,
 } from "./hidden.js";
 
+// Pure Vaultr settings rules (kit/settings.js): persisted in shared("ob.settings").
+export { showLogoOn, patchShowLogo } from "./settings.js";
+import { showLogoOn, patchShowLogo } from "./settings.js";
+
 // ---------------------------------------------------------------- localStorage (per mod copy)
 export function lsGet(k, fallback = null) {
   try {
@@ -74,6 +78,27 @@ export function updateHidden(mutator) {
   const next = typeof mutator === "function" ? mutator(cur) : mutator;
   setShared("ob.hidden", next);
   return next;
+}
+
+// Vaultr UI settings: persisted in shared("ob.settings").
+export function getSettings() {
+  const s = shared("ob.settings");
+  return s && typeof s === "object" && !Array.isArray(s) ? s : {};
+}
+
+export function updateSettings(mutator) {
+  const cur = getSettings();
+  const next = typeof mutator === "function" ? mutator(cur) : mutator;
+  setShared("ob.settings", next);
+  return next;
+}
+
+export function isLogoShown() {
+  return showLogoOn(getSettings());
+}
+
+export function setLogoShown(on) {
+  return updateSettings((s) => patchShowLogo(s, on));
 }
 
 // Pure attention rules (kit/attention.js): who needs you, and dismissed "Needs you" entries. A dismissal changes

@@ -81,8 +81,10 @@ I = {
 "dot": '<circle cx="12" cy="12" r="4" fill="currentColor"/>',
 }
 SPINNER = '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round"><circle cx="12" cy="12" r="9.4" stroke-opacity="0.24"/><path d="M12 2.6a9.4 9.4 0 0 1 9.4 9.4"/></svg>\n'
+VAULTR = '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 120 120" fill="none"><path d="M34 61.07 A8 8 0 1 0 34 74.93 M86 61.07 A8 8 0 1 1 86 74.93" stroke="currentColor" stroke-width="5" stroke-linejoin="round"/><path d="M34 48 V72 Q34 98 60 110 Q86 98 86 72 V40" stroke="currentColor" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/><g transform="rotate(-9 60 44)"><path fill="currentColor" d="M35.23 33 L37 20 Q38 16 42 16 H78 Q82 16 83 20 L84.77 33 Z"/><path fill="currentColor" d="M34 42 L34.68 37 H85.32 L86 42 Z"/><path stroke="currentColor" stroke-width="7.5" stroke-linecap="round" stroke-linejoin="round" d="M22 39 Q34 45 60 45 Q86 45 98 39"/></g><rect x="39" y="61" width="18" height="12" rx="3" stroke="currentColor" stroke-width="3.2"/><rect x="63" y="61" width="18" height="12" rx="3" stroke="currentColor" stroke-width="3.2"/><path stroke="currentColor" stroke-width="3.2" d="M57 65 H63"/><path stroke="currentColor" stroke-width="3" d="M34 65 H39 M81 65 H86"/><circle cx="48" cy="67" r="2.6" fill="currentColor"/><circle cx="72" cy="67" r="2.6" fill="currentColor"/><path stroke="currentColor" stroke-linecap="round" stroke-width="3" d="M40 55 L54 57.5 M80 55 L66 57.5"/><path fill="currentColor" fill-rule="evenodd" d="M45 84 Q60 77 75 84 L75 95 Q70 106 60 108 Q50 106 45 95 Z M54 89.5 H66 A1.5 1.5 0 0 1 66 92.5 H54 A1.5 1.5 0 0 1 54 89.5 Z"/></svg>\n'
 os.makedirs("icons", exist_ok=True)
 for n, body in I.items():
     open(f"icons/{n}.svg", "w").write(f'<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">{body}</svg>\n')
 open("icons/spinner.svg", "w").write(SPINNER)
-print(len(I) + 1, "icons")
+open("icons/vaultr.svg", "w").write(VAULTR)
+print(len(I) + 2, "icons")

@@ -1,10 +1,18 @@
+<p align="left">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/logo-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="docs/logo-light.svg">
+    <img alt="Vaultr logo" src="docs/logo-light.svg" width="64" height="64">
+  </picture>
+</p>
+
 # Vaultr
 
 Vaultr is an Obsidian-inspired workspace layout and complete mod suite for the [Herdr](https://github.com/herdrdev/herdr-app) desktop app (requires Herdr `0.1.16` or newer). It transforms Herdr into a modular, keyboard-driven workbench featuring collapsible left and right sidebars, tab management, deep agent/subagent inspection, workspace graph visualization, quick switcher, and custom hotkey management.
 
 ## Repository Layout
 
-- **`kit/`**: Shared mod foundation. Contains `kit.js` (reusable GPUI components, theme tokens, shell helpers, and SVG icons), `provider.js` (provider index loader, Python script assembly, and unified `provider.*` facade), `sync.sh` (tool to propagate `kit.js`, helper modules, and icons into each `mods/ob-*` folder), and pure rule modules (`agents.js`, `names.js`, `hidden.js`, `attention.js`, `follow_target.js`, `feed_age.js`, `feedback_bundle.js`, `ticker.js`, `fuzzy.js`, `touches.js`, `lights.js`, `obc.js`).
+- **`kit/`**: Shared mod foundation. Contains `kit.js` (reusable GPUI components, theme tokens, shell helpers, and SVG icons), `provider.js` (provider index loader, Python script assembly, and unified `provider.*` facade), `sync.sh` (tool to propagate `kit.js`, helper modules, and icons into each `mods/ob-*` folder), and pure rule modules (`agents.js`, `names.js`, `hidden.js`, `settings.js`, `attention.js`, `follow_target.js`, `feed_age.js`, `feedback_bundle.js`, `ticker.js`, `fuzzy.js`, `touches.js`, `lights.js`, `obc.js`).
 - **`layouts/`**: Herdr workspace layout specifications:
   - `vaultr.json`: A center column between two sidebars, each split into two stacks of tabs. Left top: Sessions, Search, Bookmarks. Left bottom: Agents, Recent. Right top: Quotas, Properties, Files, Changes, Insights, Notes. Right bottom: Graph, Outline.
   - `vaultr.svg`: Layout preview icon.
@@ -24,7 +32,7 @@ The layout also uses Herdr's shipped `files` and `changes` mods.
 - **`ob-menu`**: Application popup menu with workspace actions, theme switcher, and layout controls.
 - **`ob-tabs`**: Obsidian-style tab bar supporting drag reordering, pinned tabs, daily notes, and split shortcuts.
 - **`ob-pane`**: Two-row terminal and pane header with directory breadcrumbs, status indicators, pane split/close buttons, and a sticky latest-prompt row that opens a full prompt history popup.
-- **`ob-status`**: Bottom status bar displaying the visible agent attention overview, feed scanner alerts, and zoom level.
+- **`ob-status`**: Bottom status bar displaying the Vaultr logo (toggleable in Settings → Appearance), visible agent attention overview, feed scanner alerts, and zoom level.
 - **`ob-footer`**: Bottom toolbar in the left sidebar: the machine switcher, then feedback (`ob-tabs.feedback`), help, and a settings gear that opens `ob-settings`.
 
 ### Left Sidebar (Navigation & Sessions)
@@ -53,7 +61,7 @@ The layout also uses Herdr's shipped `files` and `changes` mods.
 ### Overlays & Dialogs
 - **`ob-switcher`**: Quick switcher popup (`Ctrl+P`) for jumping between tabs/sessions. Three modes, shown in the header and cycled with Tab: Everything, Views (sidebar views only), and Commands (`Ctrl+Shift+P`, or `>` typed in any mode: Vaultr's commands and Herdr's app commands, one list).
 - **`ob-feedback`**: Feedback dialog opened by `Ctrl+Alt+Shift+F`, the Command Palette (`Submit feedback`), or the footer feedback button. Before opening, `ob-tabs.feedback` captures a live window screenshot (`herdr-app shot`), annotated UI tree dump (`ui-tree.json`), and sanitized diagnostics (`diagnostics.log`) into `data/ob-feedback/`; editing and saving writes a timestamped `<timestamp>-<slug>/` bundle folder containing `feedback.md`, `screenshot.png`, `ui-tree.json`, and `diagnostics.log` inside the folder set in Settings (**Feedback** tab, `feedback.json`).
-- **`ob-settings`**: Settings dialog, opened by the footer's gear or `Ctrl+,`, or `Ctrl+Alt+K` (which opens it on Hotkeys). Tabs down the left: **Vault** (the vault folder, saved to `obsidian.json` in the Herdr app folder; set it once. Unset means no vault: the Notes panel and daily notes are off, with no fallback to Obsidian's own vault. Daily notes follow Obsidian's own daily-notes settings in that vault, and the editor is `$VISUAL`, then `$EDITOR`, then vi), **Feedback** (the folder where feedback bundles are saved, stored under `folder` in `feedback.json` in the Herdr app folder; can also be chosen inline in `ob-feedback`), **Hotkeys**: every command with its keys, searchable, with a scope for each `keys.json` section, where you add, remove or restore keys. Its Layout sub-tab holds the window buttons setting and the plain-Ctrl keys the layout takes from terminal programs. **Herdr settings…** sits below the tabs and opens Herdr's own settings.
+- **`ob-settings`**: Settings dialog, opened by the footer's gear or `Ctrl+,`, or `Ctrl+Alt+K` (which opens it on Hotkeys). Tabs down the left: **Vault** (the vault folder, saved to `obsidian.json` in the Herdr app folder; set it once. Unset means no vault: the Notes panel and daily notes are off, with no fallback to Obsidian's own vault. Daily notes follow Obsidian's own daily-notes settings in that vault, and the editor is `$VISUAL`, then `$EDITOR`, then vi), **Feedback** (the folder where feedback bundles are saved, stored under `folder` in `feedback.json` in the Herdr app folder; can also be chosen inline in `ob-feedback`), **Hotkeys**: every command with its keys, searchable, with a scope for each `keys.json` section, where you add, remove or restore keys. Its Layout sub-tab holds the window buttons setting and the plain-Ctrl keys the layout takes from terminal programs, and **Appearance**: toggles Vaultr UI chrome options stored in shared `ob.settings` (including showing or hiding the Vaultr logo in the bottom status bar). **Herdr settings…** sits below the tabs and opens Herdr's own settings.
 
 ---
 

@@ -12,6 +12,7 @@ import {
   mainAgents, placedTerminals, machineOf, machineLabel, ago, feed,
   terminalsByAddress, agentAttention, attentionCounts, getDismissed,
   normHidden, isMachineHidden, isSpaceHidden, isTabHidden, getHidden,
+  isLogoShown,
 } from "./kit.js";
 
 const ORDER = ["blocked", "working", "done", "idle"];
@@ -104,7 +105,17 @@ export default class Status extends View {
       ...bad.map(([k, m]) => `${machineLabel(k === "local" ? null : k)}: ${m.error ?? "scan failed"}${m.stale && m.at ? ` (showing data from ${ago(m.at)} ago)` : ""}`),
     ];
 
-    const items = [agentsEl];
+    const items = [];
+    if (isLogoShown()) {
+      items.push(h_flex().id("vaultr-logo").h(20).px(5).gap(6).flex_none().items_center().rounded(S.radius).cursor_pointer()
+        .hover((s) => s.bg(t.hover).text_color(t.foreground))
+        .tooltip("Vaultr — click to toggle logo in Settings")
+        .on_click(() => run("ob-tabs.settings:appearance"))
+        .child(icon("vaultr", S.iconSm, t.muted))
+        .child(div().font_medium().child("Vaultr")));
+    }
+    items.push(div().flex_1());
+    items.push(agentsEl);
     if (why.length > 0) {
       items.push(h_flex().id("feed-alert").flex_none().tooltip(why.join("\n")).child(icon("alert", S.iconXs, t.blocked)));
     }
@@ -114,7 +125,7 @@ export default class Status extends View {
         .on_click(() => run("app.zoom_reset")).child(`${zoomPct}%`));
     }
 
-    return h_flex().id("root").size_full().min_w(0).overflow_hidden().px(12).gap(14).items_center().justify_end().bg(t.chrome)
+    return h_flex().id("root").size_full().min_w(0).overflow_hidden().px(12).gap(14).items_center().bg(t.chrome)
       .border_t(1).border_color(t.border).text_size(S.textXs).text_color(t.muted).whitespace_nowrap()
       .children(items);
   }

@@ -19,6 +19,7 @@ import { S, tc, icon, iconButton } from "./kit.js";
 import * as vault from "./vault.js";
 import * as feedback from "./feedback.js";
 import * as hotkeys from "./hotkeys.js";
+import * as appearance from "./appearance.js";
 
 const REQUEST = "ob-settings.tab";
 const OPEN = "ob-settings.open";
@@ -34,6 +35,8 @@ const TABS = [
     about: "Where feedback bundles (Markdown note, window screenshot, UI tree, and diagnostic logs) are saved. Saved to feedback.json in the Herdr app folder." },
   { id: "hotkeys", title: "Hotkeys", icon: "keyboard", mod: hotkeys, fill: true,
     about: "Every command with its keys. Add a key with +, remove one with x. Changes are saved to keys.json at once." },
+  { id: "appearance", title: "Appearance", icon: "vaultr", mod: appearance,
+    about: "Vaultr chrome options saved in shared settings (ob.settings). Changes take effect right away." },
 ];
 // Herdr's own settings: not a tab. Listed last, apart from the tabs.
 const HERDR = { id: "herdr", title: "Herdr settings…", icon: "external",

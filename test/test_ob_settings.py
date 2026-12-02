@@ -558,6 +558,10 @@ class SettingsOverlayKeys(unittest.TestCase):
                 + "export const render = () => proxyEl();\n",
                 encoding="utf-8",
             )
+            Path(folder, "appearance.js").write_text(
+                "export const init = () => {};\nexport const render = () => ({});\n",
+                encoding="utf-8",
+            )
             code = (
                 f'import Settings from "{Path(folder, "main.js").as_uri()}";\n'
                 f'import {{ state }} from "{Path(folder, "herdr.js").as_uri()}";\n'
@@ -1022,3 +1026,90 @@ class FolderDrop(unittest.TestCase):
             self.assertEqual(json.loads(Path(app_dir, "feedback.json").read_text(encoding="utf-8")), {"keep": True, "folder": "~/Feedback/dropped"})
             self.assertEqual(got["afterRel"]["notice"]["level"], "error")
             self.assertEqual(got["afterRel"]["root"], str(dropped_dir))
+
+
+class AppearanceTab(unittest.TestCase):
+    def test_appearance_tab_is_registered_in_main(self):
+        src = Path(ROOT, "mods", "ob-settings", "main.js").read_text(encoding="utf-8")
+        self.assertIn('id: "appearance"', src)
+        self.assertIn('icon: "vaultr"', src)
+
+    @unittest.skipUnless(shutil.which("node"), "node is not installed")
+    def test_show_logo_rules_default_on_and_preserve_other_settings(self):
+        settings_mod = os.path.join(ROOT, "kit", "settings.js")
+        code = (
+            f"import {{ showLogoOn, patchShowLogo }} from {json.dumps(settings_mod)};"
+            "const out = {"
+            "  undef: showLogoOn(undefined),"
+            "  empty: showLogoOn({}),"
+            "  explicitTrue: showLogoOn({ showLogo: true }),"
+            "  explicitFalse: showLogoOn({ showLogo: false }),"
+            "  patchedOff: patchShowLogo({ windowButtons: 'always' }, false),"
+            "  patchedOn: patchShowLogo({ windowButtons: 'always', showLogo: false }, true),"
+            "};"
+            "process.stdout.write(JSON.stringify(out));"
+        )
+        got = run_node(code, {})
+        self.assertTrue(got["undef"])
+        self.assertTrue(got["empty"])
+        self.assertTrue(got["explicitTrue"])
+        self.assertFalse(got["explicitFalse"])
+        self.assertEqual(got["patchedOff"], {"windowButtons": "always", "showLogo": False})
+        self.assertEqual(got["patchedOn"], {"windowButtons": "always", "showLogo": True})
+
+    @unittest.skipUnless(shutil.which("node"), "node is not installed")
+    def test_appearance_tab_commands_toggle_shared_setting(self):
+        node = shutil.which("node")
+        with tempfile.TemporaryDirectory(prefix="ob-ap-tab-") as tmp:
+            mod_dir = Path(tmp, "mod")
+            mod_dir.mkdir()
+            (mod_dir / "package.json").write_text('{"type":"module"}\n', encoding="utf-8")
+            src = Path(ROOT, "mods", "ob-settings", "appearance.js").read_text(encoding="utf-8")
+            src = (src
+                   .replace('from "gpui-kit"', 'from "./gpui-kit.js"')
+                   .replace('from "gpui-base"', 'from "./gpui-base.js"'))
+            (mod_dir / "appearance.js").write_text(src, encoding="utf-8")
+            (mod_dir / "gpui-kit.js").write_text(
+                "const el = () => new Proxy(() => el(), { get: () => el }); export const div = el;\n",
+                encoding="utf-8",
+            )
+            (mod_dir / "gpui-base.js").write_text(
+                "const el = () => new Proxy(() => el(), { get: () => el }); export const h_flex = el, v_flex = el;\n",
+                encoding="utf-8",
+            )
+            (mod_dir / "kit.js").write_text(
+                "let state = { windowButtons: 'auto' };\n"
+                "export const S = { text: 13, textSm: 12, radius: 4, radiusLg: 6 };\n"
+                "export const icon = () => ({});\n"
+                "export const alpha = () => '#000';\n"
+                "export const isLogoShown = () => state.showLogo !== false;\n"
+                "export const setLogoShown = (on) => { state = { ...state, showLogo: Boolean(on) }; return state; };\n"
+                "export const getState = () => state;\n",
+                encoding="utf-8",
+            )
+            code = (
+                f'import * as ap from "{(mod_dir / "appearance.js").as_uri()}";\n'
+                f'import {{ isLogoShown, getState }} from "{(mod_dir / "kit.js").as_uri()}";\n'
+                "let notifies = 0;\n"
+                "const cx = { notify: () => { notifies++; } };\n"
+                "const host = { state: {} };\n"
+                "ap.init(host);\n"
+                "const initShown = isLogoShown();\n"
+                "const rOff = ap.command(host, 'logo', 'off', cx);\n"
+                "const afterOff = { shown: isLogoShown(), state: getState() };\n"
+                "const rToggle = ap.command(host, 'logo', 'toggle', cx);\n"
+                "const afterToggle = { shown: isLogoShown(), state: getState() };\n"
+                "const rUnknown = ap.command(host, 'other', 'x', cx);\n"
+                "console.log(JSON.stringify({ initShown, rOff, afterOff, rToggle, afterToggle, rUnknown, notifies }));\n"
+            )
+            res = subprocess.run([node, "--input-type=module", "-e", code], capture_output=True, text=True, timeout=60)
+            self.assertEqual(res.returncode, 0, res.stderr)
+            got = json.loads(res.stdout)
+            self.assertTrue(got["initShown"])
+            self.assertTrue(got["rOff"])
+            self.assertFalse(got["afterOff"]["shown"])
+            self.assertEqual(got["afterOff"]["state"], {"windowButtons": "auto", "showLogo": False})
+            self.assertTrue(got["rToggle"])
+            self.assertTrue(got["afterToggle"]["shown"])
+            self.assertFalse(got["rUnknown"])
+            self.assertEqual(got["notifies"], 2)

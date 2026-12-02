@@ -36,6 +36,27 @@ class AgentOverview(unittest.TestCase):
         for clutter in (" switch", " commands", "bindingFor", "chordLabel"):
             self.assertNotIn(clutter, self.src)
 
+    def test_renders_vaultr_logo_gated_by_setting(self):
+        self.assertIn("isLogoShown()", self.src)
+        self.assertIn('id("vaultr-logo")', self.src)
+        self.assertIn('icon("vaultr"', self.src)
+        self.assertIn('run("ob-tabs.settings:appearance")', self.src)
+
+
+class LogoAssets(unittest.TestCase):
+    def test_readme_and_kit_logo_assets_are_present_and_maskless(self):
+        for rel in ("kit/icons/vaultr.svg", "docs/logo-light.svg", "docs/logo-dark.svg"):
+            path = os.path.join(ROOT, rel)
+            self.assertTrue(os.path.isfile(path), f"missing {rel}")
+            with open(path, encoding="utf-8") as f:
+                svg = f.read()
+            self.assertIn("<svg", svg)
+            self.assertNotIn("<mask", svg)
+        with open(os.path.join(ROOT, "README.md"), encoding="utf-8") as f:
+            readme = f.read()
+        self.assertIn("docs/logo-dark.svg", readme)
+        self.assertIn("docs/logo-light.svg", readme)
+
 
 if __name__ == "__main__":
     unittest.main()
