@@ -6,7 +6,7 @@ turning off a default or inherited key. Every edit is checked three ways: keys.j
 lines, the dialog shows the new state without being reopened, and the app obeys (the chord is pressed with the dialog
 closed: the new command runs, the old one does not).
 
-    VAULTR_E2E_DRIVER=<driver> python3 -m unittest discover -s test/e2e -t test -p 'quick_*.py'
+    VAULTR_E2E_DRIVER=<driver> python3 test/run.py e2e-quick
 """
 from .harness import LAYOUT_SCOPE, entry, section
 from .hotkeys import HotkeysCase, LEFT, RIGHT, SWITCHER, SPLIT_DOWN, NEW_TAB, CLOSE_TAB, OFF
