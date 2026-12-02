@@ -191,6 +191,42 @@ class Repo(unittest.TestCase):
             self.assertFalse((mods_dir / "ob-plain" / "obc.js").exists())
             self.assertFalse((mods_dir / "ob-probe" / "kit.js").exists())
 
+    def test_sync_rewrites_only_the_copies_that_differ(self):
+        # A rewritten copy reloads its mod in a running window, so a sync that changes nothing must write nothing.
+        with tempfile.TemporaryDirectory(dir=home_guard.TMP) as tmp:
+            kit_dir = Path(tmp, "kit")
+            icons_dir = kit_dir / "icons"
+            icons_dir.mkdir(parents=True)
+            shutil.copy(os.path.join(ROOT, "kit", "sync.sh"), kit_dir / "sync.sh")
+            (kit_dir / "kit.js").write_text('export const MOD = "__MOD__";\n', encoding="utf-8")
+            (kit_dir / "extra.js").write_text("export const y = 2;\n", encoding="utf-8")
+            (icons_dir / "dot.svg").write_text("<svg/>\n", encoding="utf-8")
+            (icons_dir / "bar.svg").write_text("<svg id='bar'/>\n", encoding="utf-8")
+            mod = Path(tmp, "mods", "ob-one")
+            mod.mkdir(parents=True)
+            (mod / "main.js").write_text('import { MOD } from "./kit.js";\n', encoding="utf-8")
+
+            def sync():
+                res = subprocess.run(["sh", str(kit_dir / "sync.sh")], capture_output=True, text=True)
+                self.assertEqual(res.returncode, 0, res.stderr or res.stdout)
+
+            copies = [mod / "kit.js", mod / "extra.js", mod / "icons" / "dot.svg", mod / "icons" / "bar.svg"]
+            sync()
+            for p in copies:
+                os.utime(p, ns=(1_000_000_000, 1_000_000_000))
+            sync()
+            self.assertEqual([p.stat().st_mtime_ns for p in copies], [1_000_000_000] * 4, "an unchanged sync rewrote a copy")
+
+            (mod / "icons" / "bar.svg").write_text("edited", encoding="utf-8")
+            (mod / "icons" / "dot.svg").unlink()
+            (mod / "icons" / "own.svg").write_text("<svg id='own'/>\n", encoding="utf-8")
+            os.utime(mod / "kit.js", ns=(1_000_000_000, 1_000_000_000))
+            sync()
+            self.assertEqual((mod / "icons" / "bar.svg").read_text(encoding="utf-8"), "<svg id='bar'/>\n")
+            self.assertEqual((mod / "icons" / "dot.svg").read_text(encoding="utf-8"), "<svg/>\n")
+            self.assertEqual((mod / "icons" / "own.svg").read_text(encoding="utf-8"), "<svg id='own'/>\n", "a mod's own icon is kept")
+            self.assertEqual((mod / "kit.js").stat().st_mtime_ns, 1_000_000_000)
+
     def test_kit_imports_what_it_reexports_and_uses(self):
         # `export { x } from "./y.js"` does not bind x in kit.js: a kit function that calls x throws "x is not defined".
         with open(os.path.join(ROOT, "kit", "kit.js"), encoding="utf-8") as f:
