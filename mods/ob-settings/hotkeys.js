@@ -114,6 +114,10 @@ export function init(host, cx) {
   host.state.hotkeys = new Hotkeys(host, cx);
 }
 
+export function cleanup(host) {
+  host.state.hotkeys?.dispose();
+}
+
 // ob-settings sends the tab's commands here; true when this tab handled one.
 export function command(host, verb, arg, cx) {
   const h = host.state.hotkeys;
@@ -163,6 +167,20 @@ class Hotkeys {
     this.input.focus();
     cx.timer.after(120, () => { if (!this.capture) this.input.focus(); });
     cx.spawn(async (cx) => { await this.load(); cx.notify(); });
+    // While keys.json or keys.error has turned editing off, poll gently so fixing the file on disk restores
+    // editing even if Herdr unlinks keys.error after keys() settles (or keys() does not change).
+    this.errPoll = cx.timer.every(500, (cx) => {
+      if (this.host.closed || this.busy || (!this.parseError && !this.keysError)) return;
+      cx.spawn(async (cx) => {
+        const before = `${this.parseError ?? ""}\0${this.keysError ?? ""}`;
+        await this.load();
+        if (`${this.parseError ?? ""}\0${this.keysError ?? ""}` !== before) cx.notify();
+      });
+    });
+  }
+
+  dispose() {
+    try { this.errPoll?.cancel(); } catch { /* already gone */ }
   }
 
   focusFilter() {

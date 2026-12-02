@@ -584,6 +584,25 @@ class HotkeysBehavior(unittest.TestCase):
         self.assertIn("In the Vaultr layout Ctrl + B does Toggle left sidebar instead", got["newTab"])
         self.assertIn("In the Vaultr layout Ctrl + Shift + W is turned off", got["closeTab"])
 
+    def test_readonly_error_poll_recovers_after_keys_error_clears_and_cancels_on_cleanup(self):
+        k = json.dumps({"global": {"ctrl-shift-t": "tab.new"}, "layout:vaultr": {"ctrl-b": "layout.toggle:ob-left"}}, indent=2) + "\n"
+        got = self._run_hotkeys(k, """
+            const before = h.snapshot();
+            delete state.files['/app/keys.error'];
+            for (const fn of polls) fn(cx);
+            await settle();
+            const after = h.snapshot();
+            hotkeys.cleanup(host);
+            console.log(JSON.stringify({ beforeEdit: before.editable, beforeErr: before.keysError, afterEdit: after.editable, afterErr: after.keysError, canceled, notifies }));
+        """, error_text="keys.json was not applied: trailing characters")
+        self.assertFalse(got["beforeEdit"])
+        self.assertIn("trailing characters", got["beforeErr"])
+        self.assertTrue(got["afterEdit"])
+        self.assertIsNone(got["afterErr"])
+        self.assertEqual(got["canceled"], 1)
+        self.assertGreaterEqual(got["notifies"], 1)
+
+
 class HotkeysCaching(unittest.TestCase):
     def test_effectivePairs_memoizes_by_array_identity_avoiding_repeat_scans(self):
         out = keysfile_js("""

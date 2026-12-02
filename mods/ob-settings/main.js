@@ -75,7 +75,7 @@ export default class Settings extends View {
   }
 
   // The View's cleanup hook: the dialog is going, so ob-tabs must stop treating it as open.
-  close() { this.closed = true; try { this.beat?.cancel(); } catch { /* already gone */ } setShared(OPEN, false); }
+  close() { this.closed = true; try { this.beat?.cancel(); } catch { /* already gone */ } for (const t of TABS) t.mod?.cleanup?.(this); setShared(OPEN, false); }
 
   bindKeys(cx) {
     if (typeof cx.bind_keys !== "function") return;
