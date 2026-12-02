@@ -6,7 +6,7 @@
 
 import { commands, keys, window as appWindow } from "herdr";
 import {
-  LAYOUT_SCOPE, SESSIONS_SCOPE, NAMED, HIDDEN, TERMINAL, SENDS, GROUPS,
+  LAYOUT_SCOPE, SESSIONS_SCOPE, NAMED, HIDDEN, TERMINAL, GROUPS,
   visibleText, titleFor, missingRequiredArg, buildRegistry,
   defaultsIn, chainOf, scopeTitle, scopeWhere, scopeShort,
 } from "./registry_rules.js";

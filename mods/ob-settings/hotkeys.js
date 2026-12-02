@@ -26,7 +26,7 @@
 import { div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, ScrollHandle, Scrollbar } from "gpui-base";
 import { keys, appHome, readTextFile, writeTextFile, shared, setShared, settings, window as appWindow } from "herdr";
-import { S, tc, alpha, icon, iconButton, chordParts, openMenu, tilde, mark } from "./kit.js";
+import { S, alpha, icon, iconButton, chordParts, openMenu, tilde, mark } from "./kit.js";
 import { menuAnchor } from "./menu_anchor.js";
 import { parseKeys, applyEdit, moveKey, effectivePairs, canon, writeForm, captureKeystroke, captureBindings, boundElsewhere, DEFAULT_SCOPE, OFF_ACTION, scopeInfo, scopeWarning, listedIn, panelOnlyTag } from "./keysfile.js";
 import { registry, GROUPS, LAYOUT_SCOPE, SESSIONS_SCOPE, defaultsIn, chainOf, scopeTitle, scopeShort, scopeWhere, titleFor } from "./registry.js";

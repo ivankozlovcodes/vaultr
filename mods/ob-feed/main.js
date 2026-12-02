@@ -19,7 +19,7 @@
 import { View, div } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import { machines, setShared, agents, nextCommand, settings, props, run, panes } from "herdr";
-import { S, tc, icon, statusMark, liveRecords, machineOf, addrOn, openView, subagentCounts, machineLabel, ago, feed, provider, publishDue, tickerChips } from "./kit.js";
+import { S, tc, icon, statusMark, liveRecords, machineOf, addrOn, openView, machineLabel, ago, feed, provider, publishDue, tickerChips } from "./kit.js";
 import { mainAgentAt } from "./ticker_at.js";
 
 const FAST = 2000;      // a machine with live runs or live records

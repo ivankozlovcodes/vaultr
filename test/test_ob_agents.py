@@ -169,7 +169,7 @@ class LeadPaneSessionTitles(unittest.TestCase):
         self.assertEqual(run_main(body, {}, ["t9"]), "Claude Code")
         self.assertEqual(run_main(body, {}, []), "someone: Work")
 
-    def test_live_title_fallback_cleans_leading_symbols_and_wiring_imports_cleanTitle(self):
+    def test_live_title_fallback_cleans_leading_symbols_through_the_kit_namers(self):
         got = run_main(
             'const lead = { terminal: "t9", title: "✦ · Draft notes", program: { name: "Claude Code", key: "claude", agent: true } };'
             'return M.title({ named: false, name: "1" }, lead);',
@@ -178,8 +178,8 @@ class LeadPaneSessionTitles(unittest.TestCase):
         self.assertEqual(got, "Draft notes")
         with open(MAIN, encoding="utf-8") as f:
             src = f.read()
+        # The kit namers do the cleaning (tabDisplayName, through paneLabel and cleanTitle); main.js holds no copy.
         kit_imports = src.split('from "./kit.js"')[0]
-        self.assertIn("cleanTitle", kit_imports)
         self.assertIn("sessionTitleOf", kit_imports)
         self.assertIn("tabDisplayName", kit_imports)
 

@@ -23,11 +23,11 @@ import { props, run, nextCommand, settings, exec, hc, machines, spaces, panes, l
 import {
   S, tc, alpha, icon, iconButton, badge, statusMark, normStatus, sectionHeader, treeRow, emptyState, openMenu,
   programIcon, feed, provider, machineLabel, machineOf, ago, dur, fmtTokens, fmtCost, takeFocus,
-  isBookmarked, toggleBookmark, isShown, base, stop, kbd, feedLine, paneLabelOf, tabLabel, cleanTitle, liveTitleOf,
+  isBookmarked, toggleBookmark, isShown, base, stop, feedLine, paneLabelOf, tabLabel, cleanTitle, liveTitleOf,
   sessionTitleOf, tilde,
 } from "./kit.js";
 import {
-  MONO, splitCmd, sessionOf, placedSessionOf, inspected, inspect, revealTerminal, runTitle, runModels, shortModel, runWhen, currentStep, lastTool,
+  MONO, splitCmd, sessionOf, placedSessionOf, inspected, inspect, revealTerminal, runTitle, shortModel, runWhen, currentStep, lastTool,
   runMeta, stepTranscript, allSubagents, openViewer, openAttach, copied, lines,
 } from "./obc.js";
 import { Viewer } from "./viewer.js";

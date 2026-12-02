@@ -19,7 +19,7 @@ import {
 import {
   S, icon, programIcon, iconButton, treeRow, sectionHeader, emptyState, openMenu, statusMark,
   needsYou, normStatus, takeFocus, machineOf, isBookmarked, toggleBookmark, mainAgents, placedTerminals,
-  cleanTitle, sessionTitleOf, hasSessionOf, tabDisplayName, paneLabelOf,
+  sessionTitleOf, hasSessionOf, tabDisplayName, paneLabelOf,
   normHidden, isMachineHidden, isSpaceHidden, isTabHidden, getHidden,
   agentAttention, effectiveStatus, attentionRank, attentionCounts, isNeedsYou, isDismissed, dismissStamp, getDismissed, setDismissed,
   pruneDismissedNow, terminalsByAddress,
@@ -30,7 +30,6 @@ const IDLE = 1;
 const SECTION = { 4: "Needs you", 3: "Done", 2: "Working", 1: "Idle" };
 const SECTION_STATUS = { 4: "blocked", 3: "done", 2: "working", 1: null };
 const SORTS = [["priority", "Priority", "clock"], ["grouped", "Grouped by space", "layers"]];
-const clean = cleanTitle;
 function load(k, d) { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v) ?? d; } catch { return d; } }
 function save(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* storage off */ } }
 function splitCmd(c) { const s = String(c ?? ""); const i = s.indexOf(":"); return i < 0 ? [s, ""] : [s.slice(0, i), s.slice(i + 1)]; }

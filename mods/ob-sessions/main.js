@@ -20,7 +20,7 @@ import {
 } from "herdr";
 import {
   S, alpha, icon, programIcon, normStatus, RANK, statusMark, needsYou, iconButton, badge, treeRow,
-  avatar, emptyState, inputFrame, openMenu, copyText, ago, dur, tilde, highlight, takeFocus, bindingFor,
+  emptyState, inputFrame, openMenu, copyText, ago, dur, tilde, highlight, takeFocus, bindingFor,
   chordLabel, isBookmarked, toggleBookmark, machineLabel, machineOf, tabLabel, paneLabelOf, paneSecondary, place, openView,
   mKeyOf, normHidden, isMachineHidden, isSpaceHidden, isTabHidden, patchHidden, getHidden, updateHidden,
   hasMod,

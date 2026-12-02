@@ -11,7 +11,7 @@
 // coordinates to the panel.
 
 import {
-  forceSimulation, forceManyBody, forceCenter, forceLink, forceCollide, forceRadial, forceX, forceY,
+  forceSimulation, forceManyBody, forceLink, forceCollide, forceRadial, forceX, forceY,
 } from "./vendor/d3-force/src/index.js";
 
 // Quartz's defaults. graph.inline.ts reads them as data-cfg from Graph.tsx: local = the page's graph, global = all of it.

@@ -5,7 +5,6 @@ const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const WRAPPERS = new Set(["env", "nice", "ionice", "node", "bun", "npx", "pnpx", "sh", "bash", "zsh"]);
 
 const providerIdOf = (p) => p?.id ?? p?.provider ?? null;
-const windowLabelOf = (w) => String(w?.label ?? w?.name ?? "");
 
 export function quotaLevel(remainingPct) {
   if (remainingPct == null || !Number.isFinite(Number(remainingPct))) return "ok";

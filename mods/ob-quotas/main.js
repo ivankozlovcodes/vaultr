@@ -16,7 +16,7 @@ import {
   S, tc, alpha, icon, iconButton, badge, sectionHeader, emptyState, provider, machineLabel,
   machineOf, ago, takeFocus, isShown, followTarget, lsGet, lsSet,
 } from "./kit.js";
-import { quotaLevel, mergeMachineQuotas, formatWindow, matchSessionPool } from "./quotas.js";
+import { mergeMachineQuotas, formatWindow, matchSessionPool } from "./quotas.js";
 
 const TTL = 5 * 60_000;
 const RETRY = 60_000;

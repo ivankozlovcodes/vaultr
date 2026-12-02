@@ -11,10 +11,10 @@
 
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle, Scrollbar } from "gpui-base";
-import { props, run, nextCommand, settings, hc, layout, focused, panes, spaces, shared } from "herdr";
+import { props, run, nextCommand, settings, hc, layout, focused, panes, spaces } from "herdr";
 import {
   S, tc, alpha, icon, iconButton, badge, statusMark, normStatus, sectionHeader, emptyState, programIcon, feed,
-  provider, machineLabel, machineOf, ago, dur, tilde, takeFocus, isShown, openView, subagentCounts,
+  provider, machineLabel, machineOf, ago, dur, tilde, takeFocus, isShown, openView,
   feedLine, parentAddrOf, tabLabel,
 } from "./kit.js";
 import { summarize, usageLines, subagentsLine } from "./usage.js";

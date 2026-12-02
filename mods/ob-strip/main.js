@@ -11,7 +11,7 @@ import { View, div } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import { layout, props, run, nextCommand, settings, agents, terminals, shared, setShared, window as appWindow } from "herdr";
 import {
-  S, NODE, icon, iconButton, stripTab, viewInfo, findNode, openMenu, subagentCounts, alpha, stop, tc,
+  S, NODE, icon, iconButton, stripTab, viewInfo, findNode, openMenu, subagentCounts, alpha, tc,
   agentAttention, attentionCounts, getDismissed, terminalsByAddress, chordLabel, bindingFor, lightsLeftPad,
 } from "./kit.js";
 import { HALVES, halfAction, standInFor } from "./halves.js";
