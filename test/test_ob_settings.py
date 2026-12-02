@@ -569,6 +569,21 @@ class HotkeysBehavior(unittest.TestCase):
         })
         self.assertEqual(got["file"], k)
 
+    def test_all_layouts_warns_when_vaultr_layout_overrides_global_key(self):
+        k = json.dumps({
+            "global": {"ctrl-b": "tab.new", "ctrl-shift-w": "tab.close"},
+            "layout:vaultr": {"ctrl-b": "layout.toggle:ob-left", "ctrl-shift-w": "terminal"},
+        }, indent=2) + "\n"
+        got = self._run_hotkeys(k, """
+            h.command('scope', 'global', cx);
+            console.log(JSON.stringify({
+              newTab: h.snapshot('tab.new').row.warns.map((w) => w.text),
+              closeTab: h.snapshot('tab.close').row.warns.map((w) => w.text),
+            }));
+        """)
+        self.assertIn("In the Vaultr layout Ctrl + B does Toggle left sidebar instead", got["newTab"])
+        self.assertIn("In the Vaultr layout Ctrl + Shift + W is turned off", got["closeTab"])
+
 class HotkeysCaching(unittest.TestCase):
     def test_effectivePairs_memoizes_by_array_identity_avoiding_repeat_scans(self):
         out = keysfile_js("""

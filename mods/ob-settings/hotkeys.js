@@ -212,13 +212,15 @@ class Hotkeys {
     const effS = eff(S);
     const term = S === "terminal" ? [] : eff("terminal");
     const termOf = (chord) => term.find((q) => canon(q.key) === canon(chord) && q.action !== row.action)?.action ?? null;
+    const lay = S === "global" ? eff(LAYOUT_SCOPE) : [];
+    const layOf = (chord) => lay.find((q) => canon(q.key) === canon(chord) && q.action !== row.action)?.action ?? null;
     for (const p of secs[S] ?? []) {
       if (p.action !== row.action) continue;
       const c = canon(p.key);
       const others = new Set();
       for (const q of secs[S] ?? []) if (q !== p && canon(q.key) === c && q.action !== row.action) others.add(q.action);
       if (this.pending && this.pending.others.includes(row.action) && canon(this.pending.chord) === c) others.add(this.pending.action);
-      out.push({ kind: "own", chord: p.key, conflict: [...others], term: termOf(p.key), shadowed: !effS.includes(p) });
+      out.push({ kind: "own", chord: p.key, conflict: [...others], term: termOf(p.key), layOver: layOf(p.key), shadowed: !effS.includes(p) });
     }
     const chain = chainOf(S);
     chain.forEach((F, idx) => {
@@ -240,6 +242,7 @@ class Hotkeys {
     for (const o of out) {
       o.overTitle = o.over ? this.titleOf(o.over.action, rows) : null;
       o.termTitle = o.term ? this.titleOf(o.term, rows) : null;
+      o.layOverTitle = o.layOver ? this.titleOf(o.layOver, rows) : null;
       o.conflictTitles = (o.conflict ?? []).map((a) => this.titleOf(a, rows));
       o.takes = o.kind !== "pending" && !o.over && S !== "terminal" && !isModScope(S) ? plainCtrl(o.chord) : null;
       if (o.kind === "inherited" && o.from === "terminal") o.takes = null;
@@ -575,6 +578,8 @@ class Hotkeys {
           on: editable ? { section: c.over.section, chord: c.chord } : null, button: "Turn on" });
       }
       else if (c.over) warns.push({ tone: "dim", text: `${label(c.chord)} (${scopeShort(c.from)}) is used by ${c.overTitle} ${scopeWhere(c.over.section)}` });
+      else if (c.layOver === OFF_ACTION) warns.push({ tone: "dim", text: `In the Vaultr layout ${label(c.chord)} is turned off` });
+      else if (c.layOver) warns.push({ tone: "dim", text: `In the Vaultr layout ${label(c.chord)} does ${c.layOverTitle} instead` });
     }
     // A key of another command that only lives in a panel: tagged, with a move to the Vaultr layout.
     if (scopeWarning(S_, r.action) && (own.length || capturing || this.pending?.action === r.action)) {
