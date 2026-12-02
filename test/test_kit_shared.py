@@ -6,6 +6,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from node_stub import local_imports
 
 ROOT = home_guard.ROOT
 KIT_DIR = Path(ROOT, "kit")
@@ -52,11 +53,7 @@ def _ls_preamble(ls_mode, map_init=None):
 
 
 def _rewrite_mod_imports(src):
-    return (
-        src.replace('from "gpui-kit"', 'from "./gpui-kit.js"')
-           .replace('from "gpui-base"', 'from "./gpui-base.js"')
-           .replace('from "herdr"', 'from "./herdr.js"')
-    )
+    return local_imports(src)
 
 
 def run_kit(body, shared_state=None, ls_mode="throw", map_init=None):

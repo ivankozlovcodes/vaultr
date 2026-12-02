@@ -9,6 +9,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from node_stub import local_imports
 
 ROOT = home_guard.ROOT
 with open(os.path.join(ROOT, "keys", "vaultr-keys.json"), encoding="utf-8") as f:
@@ -166,10 +167,7 @@ def kit_keys_eval(body, platform="linux", home_dir="/var/tmp/u", key_list=()):
         for path in glob.glob(os.path.join(ROOT, "kit", "*.js")):
             shutil.copy(path, os.path.join(folder, os.path.basename(path)))
         kit_src = Path(folder, "kit.js").read_text(encoding="utf-8")
-        kit_src = (kit_src
-                   .replace('from "gpui-kit"', 'from "./gpui-kit.js"')
-                   .replace('from "gpui-base"', 'from "./gpui-base.js"')
-                   .replace('from "herdr"', 'from "./herdr.js"'))
+        kit_src = local_imports(kit_src)
         Path(folder, "kit.js").write_text(kit_src, encoding="utf-8")
         Path(folder, "gpui-kit.js").write_text("export const div = () => null; export const svg = () => null; export const image = () => null;\n", encoding="utf-8")
         Path(folder, "gpui-base.js").write_text("export const h_flex = () => null; export const v_flex = () => null;\n", encoding="utf-8")

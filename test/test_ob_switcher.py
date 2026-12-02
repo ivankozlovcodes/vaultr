@@ -8,7 +8,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
-from node_stub import KIT_HELPERS_JS
+from node_stub import KIT_HELPERS_JS, call_module, local_imports
 
 ROOT = home_guard.ROOT
 MODULE = os.path.join(ROOT, "mods", "ob-switcher", "commands.js")
@@ -61,16 +61,11 @@ KEYS = [
 
 
 def run_node(body):
-    src = (f'import * as C from "{MODULE}";\n'
-           f'const MATCH = {MATCH};\n'
-           f'const VAULTR = {json.dumps(VAULTR)};\n'
-           f'const HERDR = {json.dumps(HERDR)};\n'
-           f'const KEYS = {json.dumps(KEYS)};\n'
-           f'console.log(JSON.stringify((() => {{ {body} }})()));')
-    out = subprocess.run([NODE, "--input-type=module", "-e", src], capture_output=True, text=True, timeout=60)
-    if out.returncode != 0:
-        raise AssertionError(out.stderr.strip() or "node failed")
-    return json.loads(out.stdout)
+    consts = (f"const MATCH = {MATCH};\n"
+              f"const VAULTR = {json.dumps(VAULTR)};\n"
+              f"const HERDR = {json.dumps(HERDR)};\n"
+              f"const KEYS = {json.dumps(KEYS)};\n")
+    return call_module(MODULE, "C", body, consts=consts)
 
 
 def rows(query, extra=""):
@@ -463,10 +458,7 @@ class OverlayKeyContext(unittest.TestCase):
             for f in ("main.js", "commands.js", "titles.js", "modes.js", "names.js", "fuzzy_match.js"):
                 shutil.copy(os.path.join(ROOT, "mods", "ob-switcher", f), os.path.join(folder, f))
             src = Path(folder, "main.js").read_text(encoding="utf-8")
-            src = (src
-                   .replace('from "gpui-kit"', 'from "./gpui-kit.js"')
-                   .replace('from "gpui-base"', 'from "./gpui-base.js"')
-                   .replace('from "herdr"', 'from "./herdr.js"'))
+            src = local_imports(src)
             Path(folder, "main.js").write_text(src, encoding="utf-8")
             Path(folder, "gpui-kit.js").write_text(
                 el_stub_js() + "export class View {}\nexport const div = () => proxyEl();\n",
@@ -580,10 +572,7 @@ class OverlayKeyContext(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="ob-menu-keys-") as folder:
             shutil.copy(os.path.join(ROOT, "mods", "ob-menu", "main.js"), os.path.join(folder, "main.js"))
             src = Path(folder, "main.js").read_text(encoding="utf-8")
-            src = (src
-                   .replace('from "gpui-kit"', 'from "./gpui-kit.js"')
-                   .replace('from "gpui-base"', 'from "./gpui-base.js"')
-                   .replace('from "herdr"', 'from "./herdr.js"'))
+            src = local_imports(src)
             Path(folder, "main.js").write_text(src, encoding="utf-8")
             Path(folder, "gpui-kit.js").write_text(
                 el_stub_js() + "export class View {}\nexport const div = () => proxyEl();\n",
@@ -744,10 +733,7 @@ class SessionsModeAndFullSearch(unittest.TestCase):
                 if os.path.exists(src_path):
                     shutil.copy(src_path, os.path.join(folder, f))
             src = Path(folder, "main.js").read_text(encoding="utf-8")
-            src = (src
-                   .replace('from "gpui-kit"', 'from "./gpui-kit.js"')
-                   .replace('from "gpui-base"', 'from "./gpui-base.js"')
-                   .replace('from "herdr"', 'from "./herdr.js"'))
+            src = local_imports(src)
             Path(folder, "main.js").write_text(src, encoding="utf-8")
             Path(folder, "gpui-kit.js").write_text(
                 el_stub_js() + "export class View {}\nexport const div = () => proxyEl();\n",

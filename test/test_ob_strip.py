@@ -7,7 +7,7 @@ import os
 import shutil
 import subprocess
 import unittest
-from node_stub import KIT_HELPERS_JS
+from node_stub import KIT_HELPERS_JS, run_module as run_node, local_imports
 
 ROOT = home_guard.ROOT
 HALVES = os.path.join(ROOT, "mods", "ob-strip", "halves.js")
@@ -15,17 +15,6 @@ LAYOUT = os.path.join(ROOT, "layouts", "vaultr.json")
 
 # The four half stacks, and the node each one collapses (its own half, strip included).
 HALF_NODES = {"ob-lt-stack": "ob-lt", "ob-lb-stack": "ob-lb-stack", "ob-rt-stack": "ob-rt", "ob-rb-stack": "ob-rb-stack"}
-
-
-def run_node(code, payload):
-    node = shutil.which("node")
-    if not node:
-        raise unittest.SkipTest("node is not installed")
-    res = subprocess.run([node, "--input-type=module", "-e", code], input=json.dumps(payload),
-                         capture_output=True, text=True, timeout=60)
-    if res.returncode != 0:
-        raise AssertionError(f"node failed:\n{res.stderr}")
-    return json.loads(res.stdout)
 
 
 def tree(hidden=()):
@@ -373,10 +362,7 @@ class StripDragWiring(unittest.TestCase):
             mod_dir = Path(folder)
             for name in ("main.js", "halves.js", "strip_view.js", "reorder.js"):
                 txt = Path(ROOT, "mods", "ob-strip", name).read_text(encoding="utf-8")
-                txt = (txt
-                       .replace('from "gpui-kit"', 'from "./gpui-kit.js"')
-                       .replace('from "gpui-base"', 'from "./gpui-base.js"')
-                       .replace('from "herdr"', 'from "./herdr.js"'))
+                txt = local_imports(txt)
                 (mod_dir / name).write_text(txt, encoding="utf-8")
             (mod_dir / "package.json").write_text('{"type":"module"}\n', encoding="utf-8")
             (mod_dir / "gpui-kit.js").write_text(

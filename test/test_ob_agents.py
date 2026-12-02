@@ -6,11 +6,10 @@ import home_guard  # noqa: F401  (first: every test on a throwaway home)
 import json
 import os
 import shutil
-import subprocess
 import tempfile
 import unittest
 from pathlib import Path
-from node_stub import KIT_HELPERS_JS
+from node_stub import KIT_HELPERS_JS, run_module as run_node, local_imports
 
 ROOT = home_guard.ROOT
 MOD = os.path.join(ROOT, "mods", "ob-agents")
@@ -30,17 +29,6 @@ PANES = [
     {"pane": "p3", "terminal": None, "mod": "notes", "tab": "tb1"},  # a mod pane has no terminal
     {"pane": "p5", "terminal": "devbox/t22", "tab": "tb5"},
 ]
-
-
-def run_node(code, payload=None):
-    node = shutil.which("node")
-    if not node:
-        raise unittest.SkipTest("node is not installed")
-    res = subprocess.run([node, "--input-type=module", "-e", code], input=json.dumps(payload),
-                         capture_output=True, text=True, timeout=60)
-    if res.returncode != 0:
-        raise AssertionError(f"node failed:\n{res.stderr}")
-    return json.loads(res.stdout)
 
 
 def filt(code_body, payload):
@@ -110,10 +98,7 @@ def run_main(body, titles=None, records=None):
         shutil.copy(os.path.join(MOD, "names.js"), os.path.join(folder, "names.js"))
         with open(MAIN, encoding="utf-8") as f:
             src = f.read()
-        src = (src.replace('from "gpui-kit"', 'from "./gpui-kit.js"')
-                  .replace('from "gpui-base"', 'from "./gpui-base.js"')
-                  .replace('from "herdr"', 'from "./herdr.js"')
-               + "\nexport { leadPanes, title };\n")
+        src = local_imports(src) + "\nexport { leadPanes, title };\n"
         Path(folder, "main.js").write_text(src, encoding="utf-8")
         Path(folder, "gpui-kit.js").write_text("export class View {}\nexport const div = () => null;\n", encoding="utf-8")
         Path(folder, "gpui-base.js").write_text(

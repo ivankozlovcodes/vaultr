@@ -1,23 +1,16 @@
 """kit/machines.js under node: which machine a panel shows (mode, allowed list, the pick)."""
 import home_guard  # noqa: F401  (first: every test on a throwaway home)
-import json
 import os
 import shutil
-import subprocess
 import unittest
+from node_stub import call_module
 
 MACHINES = os.path.join(home_guard.ROOT, "kit", "machines.js")
 NODE = shutil.which("node")
 
 
 def run_node(body):
-    if not NODE:
-        raise unittest.SkipTest("node is not installed")
-    js = f"import * as M from {json.dumps('file://' + MACHINES)};\nconst out = (() => {{ {body} }})();\nconsole.log(JSON.stringify(out));\n"
-    res = subprocess.run([NODE, "--input-type=module", "-e", js], capture_output=True, text=True, timeout=30)
-    if res.returncode != 0:
-        raise AssertionError(res.stderr.strip() or "node failed")
-    return json.loads(res.stdout)
+    return call_module(MACHINES, "M", body)
 
 
 class Machines(unittest.TestCase):

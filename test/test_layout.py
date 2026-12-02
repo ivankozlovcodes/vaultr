@@ -10,6 +10,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from node_stub import local_imports
 
 ROOT = home_guard.ROOT
 LAYOUT = os.path.join(ROOT, "layouts", "vaultr.json")
@@ -69,9 +70,7 @@ def run_kit(body, layout_tree=None):
         for fp in Path(ROOT, "kit").glob("*.js"):
             text = fp.read_text(encoding="utf-8")
             if fp.name == "kit.js":
-                text = (text.replace('from "gpui-kit"', 'from "./gpui-kit.js"')
-                            .replace('from "gpui-base"', 'from "./gpui-base.js"')
-                            .replace('from "herdr"', 'from "./herdr.js"'))
+                text = local_imports(text)
             (Path(folder) / fp.name).write_text(text, encoding="utf-8")
         (Path(folder) / "gpui-kit.js").write_text(
             "const el = () => new Proxy(() => el(), { get: () => el }); export const div = el, svg = el, image = el;\n",

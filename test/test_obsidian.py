@@ -7,6 +7,7 @@ import os
 import shutil
 import subprocess
 import unittest
+from node_stub import local_imports
 
 ROOT = home_guard.ROOT
 CONFIG = os.path.join(ROOT, "mods", "obsidian", "config.js")
@@ -195,10 +196,7 @@ class PanelDragPaths(unittest.TestCase):
             mod_dir = Path(folder)
             shutil.copy(CONFIG, mod_dir / "config.js")
             panel_src = Path(PANEL).read_text(encoding="utf-8")
-            panel_src = (panel_src
-                         .replace('from "gpui-kit"', 'from "./gpui-kit.js"')
-                         .replace('from "gpui-base"', 'from "./gpui-base.js"')
-                         .replace('from "herdr"', 'from "./herdr.js"'))
+            panel_src = local_imports(panel_src)
             (mod_dir / "panel.js").write_text(panel_src, encoding="utf-8")
             (mod_dir / "package.json").write_text('{"type":"module"}\n', encoding="utf-8")
             (mod_dir / "gpui-kit.js").write_text(

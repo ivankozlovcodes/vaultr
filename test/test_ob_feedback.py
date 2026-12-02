@@ -7,6 +7,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from node_stub import local_imports
 
 ROOT = Path(home_guard.ROOT)
 KIT_BUNDLE = ROOT / "kit" / "feedback_bundle.js"
@@ -73,14 +74,7 @@ def _stage_e2e_env(folder, app_dir, home_dir, cfg):
     )
     (folder / "feedback_capture.js").write_text(cap_src, encoding="utf-8")
 
-    fb_src = (
-        (FEEDBACK_MOD / "main.js")
-        .read_text(encoding="utf-8")
-        .replace('from "gpui-kit"', 'from "./gpui-kit.js"')
-        .replace('from "gpui-base"', 'from "./gpui-base.js"')
-        .replace('from "fs/promises"', 'from "./fs-sandbox.js"')
-        .replace('from "herdr"', 'from "./herdr.js"')
-    )
+    fb_src = local_imports((FEEDBACK_MOD / "main.js").read_text(encoding="utf-8"), fs="./fs-sandbox.js")
     (folder / "feedback_main.js").write_text(fb_src, encoding="utf-8")
 
     # Enforce Herdr's real gpui-kit fs/promises capability sandbox:

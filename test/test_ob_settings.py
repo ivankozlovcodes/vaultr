@@ -10,21 +10,11 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from node_stub import run_module as run_node, local_imports
 
 ROOT = home_guard.ROOT
 ANCHOR = os.path.join(ROOT, "mods", "ob-settings", "menu_anchor.js")
 HOTKEYS = os.path.join(ROOT, "mods", "ob-settings", "hotkeys.js")
-
-
-def run_node(code, payload):
-    node = shutil.which("node")
-    if not node:
-        raise unittest.SkipTest("node is not installed")
-    res = subprocess.run([node, "--input-type=module", "-e", code], input=json.dumps(payload),
-                         capture_output=True, text=True, timeout=60)
-    if res.returncode != 0:
-        raise AssertionError(f"node failed:\n{res.stderr}")
-    return json.loads(res.stdout)
 
 
 def anchor(bounds, gap=None):
@@ -206,8 +196,6 @@ class KeysFile(unittest.TestCase):
         back = keysfile_js("return m.applyEdit(A.t, 'mod:obsidian', {kind: 'bind', chord: 'ctrl-*', action: 'ob-tabs.tab-list'});",
                            {"t": removed["text"]})
         self.assertEqual(back["text"], LIVE_SHAPES)
-
-
 
 
 PANEL_WARNING = {"text": "This key will only work while the Notes panel has focus. Add it to Vaultr layout instead?",
@@ -695,10 +683,7 @@ class SettingsOverlayKeys(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="ob-settings-keys-") as folder:
             shutil.copy(os.path.join(ROOT, "mods", "ob-settings", "main.js"), os.path.join(folder, "main.js"))
             src = Path(folder, "main.js").read_text(encoding="utf-8")
-            src = (src
-                   .replace('from "gpui-kit"', 'from "./gpui-kit.js"')
-                   .replace('from "gpui-base"', 'from "./gpui-base.js"')
-                   .replace('from "herdr"', 'from "./herdr.js"'))
+            src = local_imports(src)
             Path(folder, "main.js").write_text(src, encoding="utf-8")
             el_stub = (
                 "const proxyEl = () => {\n"
@@ -924,11 +909,7 @@ class FeedbackTabWiring(unittest.TestCase):
             if bundle_copy.exists():
                 shutil.copy(bundle_copy, mod_dir / "feedback_bundle.js")
             src = Path(FEEDBACK_TAB).read_text(encoding="utf-8")
-            src = (src
-                   .replace('from "gpui-kit"', 'from "./gpui-kit.js"')
-                   .replace('from "gpui-base"', 'from "./gpui-base.js"')
-                   .replace('from "fs/promises"', 'from "./fs-sandbox.js"')
-                   .replace('from "herdr"', 'from "./herdr.js"'))
+            src = local_imports(src, fs="./fs-sandbox.js")
             (mod_dir / "feedback.js").write_text(src, encoding="utf-8")
             stage_folder_tab(mod_dir)
             (mod_dir / "package.json").write_text('{"type":"module"}\n', encoding="utf-8")
@@ -1064,11 +1045,7 @@ class FolderDrop(unittest.TestCase):
             shutil.copy(RULES, mod_dir / "vault_rules.js")
             shutil.copy(Path(RULES).parent / "touches.js", mod_dir / "touches.js")
             src = Path(ROOT, "mods", "ob-settings", "vault.js").read_text(encoding="utf-8")
-            src = (src
-                   .replace('from "gpui-kit"', 'from "./gpui-kit.js"')
-                   .replace('from "gpui-base"', 'from "./gpui-base.js"')
-                   .replace('from "fs/promises"', 'from "node:fs/promises"')
-                   .replace('from "herdr"', 'from "./herdr.js"'))
+            src = local_imports(src, fs="node:fs/promises")
             (mod_dir / "vault.js").write_text(src, encoding="utf-8")
             stage_folder_tab(mod_dir)
             (mod_dir / "package.json").write_text('{"type":"module"}\n', encoding="utf-8")
@@ -1166,11 +1143,7 @@ class FolderDrop(unittest.TestCase):
             shutil.copy(FEEDBACK_RULES, mod_dir / "feedback_rules.js")
             shutil.copy(Path(FEEDBACK_RULES).parent / "feedback_bundle.js", mod_dir / "feedback_bundle.js")
             src = Path(FEEDBACK_TAB).read_text(encoding="utf-8")
-            src = (src
-                   .replace('from "gpui-kit"', 'from "./gpui-kit.js"')
-                   .replace('from "gpui-base"', 'from "./gpui-base.js"')
-                   .replace('from "fs/promises"', 'from "node:fs/promises"')
-                   .replace('from "herdr"', 'from "./herdr.js"'))
+            src = local_imports(src, fs="node:fs/promises")
             (mod_dir / "feedback.js").write_text(src, encoding="utf-8")
             stage_folder_tab(mod_dir)
             (mod_dir / "package.json").write_text('{"type":"module"}\n', encoding="utf-8")
@@ -1286,9 +1259,7 @@ class AppearanceTab(unittest.TestCase):
             mod_dir.mkdir()
             (mod_dir / "package.json").write_text('{"type":"module"}\n', encoding="utf-8")
             src = Path(ROOT, "mods", "ob-settings", "appearance.js").read_text(encoding="utf-8")
-            src = (src
-                   .replace('from "gpui-kit"', 'from "./gpui-kit.js"')
-                   .replace('from "gpui-base"', 'from "./gpui-base.js"'))
+            src = local_imports(src, "gpui-kit", "gpui-base")
             (mod_dir / "appearance.js").write_text(src, encoding="utf-8")
             (mod_dir / "gpui-kit.js").write_text(
                 "const el = () => new Proxy(() => el(), { get: () => el }); export const div = el;\n",

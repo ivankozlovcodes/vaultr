@@ -1,11 +1,10 @@
 """kit/feed_age.js: when the feed counts as paused, what to say, and when the scanner publishes a heartbeat.
 Pure functions, run under node (the kit copies are byte-equal, see test_repo)."""
 import home_guard  # noqa: F401  (first: every test on a throwaway home)
-import json
 import shutil
-import subprocess
 import unittest
 from pathlib import Path
+from node_stub import call_module
 
 ROOT = home_guard.ROOT
 FEED_AGE = Path(ROOT, "kit", "feed_age.js")
@@ -13,12 +12,7 @@ NODE = shutil.which("node")
 
 
 def run_node(body):
-    src = (f'import * as F from "{FEED_AGE.as_uri()}";\n'
-           f'console.log(JSON.stringify((() => {{ {body} }})()));')
-    out = subprocess.run([NODE, "--input-type=module", "-e", src], capture_output=True, text=True, timeout=60)
-    if out.returncode != 0:
-        raise AssertionError(out.stderr.strip() or "node failed")
-    return json.loads(out.stdout)
+    return call_module(FEED_AGE, "F", body)
 
 
 @unittest.skipUnless(NODE, "node is not installed")

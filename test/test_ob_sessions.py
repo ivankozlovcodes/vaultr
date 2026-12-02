@@ -11,7 +11,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
-from node_stub import KIT_HELPERS_JS
+from node_stub import KIT_HELPERS_JS, local_imports
 
 ROOT = home_guard.ROOT
 MAIN = Path(ROOT, "mods", "ob-sessions", "main.js")
@@ -229,10 +229,7 @@ class WorktreeModGate(unittest.TestCase):
             for path in glob.glob(os.path.join(ROOT, "kit", "*.js")):
                 shutil.copy(path, os.path.join(folder, os.path.basename(path)))
             kit_src = Path(folder, "kit.js").read_text(encoding="utf-8")
-            kit_src = (kit_src
-                       .replace('from "gpui-kit"', 'from "./gpui-kit.js"')
-                       .replace('from "gpui-base"', 'from "./gpui-base.js"')
-                       .replace('from "herdr"', 'from "./herdr.js"'))
+            kit_src = local_imports(kit_src)
             Path(folder, "kit.js").write_text(kit_src, encoding="utf-8")
             Path(folder, "gpui-kit.js").write_text("export const div = () => null; export const svg = () => null; export const image = () => null;\n", encoding="utf-8")
             Path(folder, "gpui-base.js").write_text("export const h_flex = () => null; export const v_flex = () => null;\n", encoding="utf-8")
@@ -282,10 +279,7 @@ class SessionsDragPaths(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="ob-sessions-drag-") as folder:
             mod_dir = Path(folder)
             src = MAIN.read_text(encoding="utf-8")
-            src = (src
-                   .replace('from "gpui-kit"', 'from "./gpui-kit.js"')
-                   .replace('from "gpui-base"', 'from "./gpui-base.js"')
-                   .replace('from "herdr"', 'from "./herdr.js"'))
+            src = local_imports(src)
             (mod_dir / "main.js").write_text(src, encoding="utf-8")
             shutil.copy(MATCH, mod_dir / "match.js")
             shutil.copy(Path(ROOT, "kit", "fuzzy.js"), mod_dir / "fuzzy.js")

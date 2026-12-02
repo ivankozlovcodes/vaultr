@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from node_stub import call_module
 
 ROOT = home_guard.ROOT
 MODULE = os.path.join(ROOT, "kit", "names.js")
@@ -17,12 +18,7 @@ SHELL = {"name": "zsh", "shell": True}
 
 
 def run_node(body):
-    src = (f'import * as N from "{MODULE}";\n'
-           f'console.log(JSON.stringify((() => {{ {body} }})()));')
-    out = subprocess.run([NODE, "--input-type=module", "-e", src], capture_output=True, text=True, timeout=60)
-    if out.returncode != 0:
-        raise AssertionError(out.stderr.strip() or "node failed")
-    return json.loads(out.stdout)
+    return call_module(MODULE, "N", body)
 
 
 def label(pane, ctx=None):

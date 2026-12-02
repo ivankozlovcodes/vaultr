@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import unittest
 from pathlib import Path
+from node_stub import call_module
 
 ROOT = home_guard.ROOT
 ZEN = Path(ROOT, "mods", "ob-tabs", "zen.js")
@@ -16,12 +17,7 @@ ALL_HIDDEN = {"left": True, "right": True, "statusrow": True}
 
 
 def run_node(body, module):
-    src = (f'import * as M from "{module.as_uri()}";\n'
-           f'console.log(JSON.stringify((() => {{ {body} }})()));')
-    out = subprocess.run([NODE, "--input-type=module", "-e", src], capture_output=True, text=True, timeout=60)
-    if out.returncode != 0:
-        raise AssertionError(out.stderr.strip() or "node failed")
-    return json.loads(out.stdout)
+    return call_module(module, "M", body)
 
 
 def plan(prev, mode, hidden, now=1000):

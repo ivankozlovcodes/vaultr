@@ -7,6 +7,7 @@ import os
 import shutil
 import subprocess
 import unittest
+from node_stub import run_module as run_node
 
 ROOT = home_guard.ROOT
 MOD = os.path.join(ROOT, "mods", "ob-recent")
@@ -17,17 +18,6 @@ MAIN = os.path.join(MOD, "main.js")
 MAIN_AGENT = {"address": "t3c", "pane": "p1", "tab": "tb1", "status": "working"}
 BG_AGENT = {"address": "t3j", "pane": "", "tab": "tb9", "status": "working"}
 PLACED = ["t3c"]
-
-
-def run_node(code, payload):
-    node = shutil.which("node")
-    if not node:
-        raise unittest.SkipTest("node is not installed")
-    res = subprocess.run([node, "--input-type=module", "-e", code], input=json.dumps(payload),
-                         capture_output=True, text=True, timeout=60)
-    if res.returncode != 0:
-        raise AssertionError(f"node failed:\n{res.stderr}")
-    return json.loads(res.stdout)
 
 
 def step(prev, agents, placed=PLACED):
@@ -307,7 +297,6 @@ class Wiring2(unittest.TestCase):
         with open(MAIN, encoding="utf-8") as f:
             src = f.read()
         self.assertTrue('from "./rows.js"' in src, "main.js must build rows through ./rows.js")
-
 
 
 EVENTS_FILE = EVENTS

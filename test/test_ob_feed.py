@@ -1,12 +1,11 @@
 """mods/ob-feed: the scanner and the status-row segment. main.js needs the app, so the checks on it read the source
 (weak: no app here); the pure parts run under node."""
 import home_guard  # noqa: F401  (first: every test on a throwaway home)
-import json
 import os
 import shutil
-import subprocess
 import unittest
 from pathlib import Path
+from node_stub import call_module
 
 ROOT = home_guard.ROOT
 MAIN = os.path.join(ROOT, "mods", "ob-feed", "main.js")
@@ -15,12 +14,7 @@ NODE = shutil.which("node")
 
 
 def run_node(body):
-    src = (f'import * as A from "{TICKER_AT.as_uri()}";\n'
-           f'console.log(JSON.stringify((() => {{ {body} }})()));')
-    out = subprocess.run([NODE, "--input-type=module", "-e", src], capture_output=True, text=True, timeout=60)
-    if out.returncode != 0:
-        raise AssertionError(out.stderr.strip() or "node failed")
-    return json.loads(out.stdout)
+    return call_module(TICKER_AT, "A", body)
 
 
 def main_src():

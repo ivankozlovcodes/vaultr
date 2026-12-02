@@ -4,9 +4,9 @@ import calendar
 import json
 import re
 import shutil
-import subprocess
 import unittest
 from pathlib import Path
+from node_stub import call_module
 
 ROOT = home_guard.ROOT
 MOD = Path(ROOT, "mods", "ob-quotas")
@@ -22,23 +22,8 @@ def _read_text(path):
 
 
 def run_node(body, tz="UTC"):
-    if not NODE:
-        raise unittest.SkipTest("node is not installed")
-    src = (
-        f'import * as Q from "{QUOTAS_JS.as_uri()}";\n'
-        f'const r = (() => {{ {body} }})();\n'
-        'console.log(JSON.stringify(r === undefined ? null : r));\n'
-    )
-    res = subprocess.run(
-        [NODE, "--input-type=module", "-e", src],
-        capture_output=True,
-        text=True,
-        env={"PATH": "/usr/bin:/bin:/usr/local/bin", "TZ": tz},
-        timeout=60,
-    )
-    if res.returncode != 0:
-        raise AssertionError(f"node failed:\n{res.stderr}")
-    return json.loads(res.stdout)
+    return call_module(QUOTAS_JS, "Q", body, env={"PATH": "/usr/bin:/bin:/usr/local/bin", "TZ": tz},
+                       undefined_as_null=True)
 
 
 def utc_ms(year, month, day, hour, minute=0):

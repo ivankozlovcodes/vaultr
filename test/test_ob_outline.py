@@ -9,7 +9,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
-from node_stub import KIT_HELPERS_JS
+from node_stub import KIT_HELPERS_JS, local_imports
 
 ROOT = home_guard.ROOT
 ROWS = Path(ROOT, "mods", "ob-outline", "rows.js")
@@ -976,9 +976,7 @@ def run_outline_panel(body, state):
     folder = tempfile.mkdtemp(prefix="ob-outline-main-")
     try:
         src = MAIN.read_text(encoding="utf-8")
-        src = src.replace('from "gpui-kit"', 'from "./gpui-kit.js"')
-        src = src.replace('from "gpui-base"', 'from "./gpui-base.js"')
-        src = src.replace('from "herdr"', 'from "./herdr.js"')
+        src = local_imports(src)
         Path(folder, "main.js").write_text(src, encoding="utf-8")
         for name in ("rows.js", "terminals.js", "tree.js", "actions.js", "provider.js", "fuzzy.js"):
             shutil.copy(Path(ROOT, "mods", "ob-outline", name), Path(folder, name))

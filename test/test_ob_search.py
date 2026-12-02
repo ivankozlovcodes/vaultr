@@ -12,6 +12,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from node_stub import call_module
 
 ROOT = home_guard.ROOT
 MOD = Path(ROOT, "mods", "ob-search")
@@ -58,12 +59,7 @@ def _assembled_search():
 
 def run_node(body, module=FUZZY):
     """Import a pure mod module in node, run `body` (JS, returns a value), return its JSON."""
-    src = (f'import * as M from "{module.as_uri()}";\n'
-           f'console.log(JSON.stringify((() => {{ {body} }})()));')
-    out = subprocess.run([NODE, "--input-type=module", "-e", src], capture_output=True, text=True, timeout=60)
-    if out.returncode != 0:
-        raise AssertionError(out.stderr.strip() or "node failed")
-    return json.loads(out.stdout)
+    return call_module(module, "M", body)
 
 
 def run_helper(opts):

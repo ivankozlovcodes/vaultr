@@ -9,7 +9,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
-from node_stub import KIT_HELPERS_JS
+from node_stub import KIT_HELPERS_JS, call_module, local_imports
 
 ROOT = home_guard.ROOT
 MOD = Path(ROOT, "mods", "ob-props")
@@ -54,12 +54,7 @@ def _assembled_usage():
 
 def run_node(body):
     """Import usage.js in node, run `body` (JS that returns a value), return its JSON."""
-    src = (f'import * as U from "{USAGE_JS.as_uri()}";\n'
-           f'console.log(JSON.stringify((() => {{ {body} }})()));')
-    out = subprocess.run([NODE, "--input-type=module", "-e", src], capture_output=True, text=True, timeout=60)
-    if out.returncode != 0:
-        raise AssertionError(out.stderr.strip() or "node failed")
-    return json.loads(out.stdout)
+    return call_module(USAGE_JS, "U", body)
 
 
 def run_helper(path, cap=None, seen=None):
@@ -349,10 +344,7 @@ class PropsDragPaths(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="ob-props-drag-") as folder:
             mod_dir = Path(folder)
             src = (MOD / "main.js").read_text(encoding="utf-8")
-            src = (src
-                   .replace('from "gpui-kit"', 'from "./gpui-kit.js"')
-                   .replace('from "gpui-base"', 'from "./gpui-base.js"')
-                   .replace('from "herdr"', 'from "./herdr.js"'))
+            src = local_imports(src)
             (mod_dir / "main.js").write_text(src, encoding="utf-8")
             shutil.copy(USAGE_JS, mod_dir / "usage.js")
             (mod_dir / "package.json").write_text('{"type":"module"}\n', encoding="utf-8")
