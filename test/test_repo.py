@@ -242,10 +242,17 @@ class Repo(unittest.TestCase):
     @unittest.skipUnless(shutil.which("node"), "node is not installed: skipping the JS syntax check")
     def test_js_parses(self):
         # Mods are ES modules. A copy named .mjs is checked as one; `node --check` only parses, it runs nothing.
+        # A file with the same bytes as one already checked (a kit copy) is not parsed again.
         js = suffix(tracked(), ".js", ".mjs")
         self.assertTrue(js)
+        seen = set()
         with tempfile.TemporaryDirectory() as tmp:
             for i, path in enumerate(js):
+                with open(path, "rb") as f:
+                    data = f.read()
+                if data in seen:
+                    continue
+                seen.add(data)
                 copy = os.path.join(tmp, f"m{i}.mjs")
                 shutil.copy(path, copy)
                 p = subprocess.run(["node", "--check", copy], capture_output=True, text=True)
