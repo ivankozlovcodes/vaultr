@@ -7,7 +7,7 @@
     e2e        test/e2e/full_*.py on a real window: the whole scenario matrix
     full       unit, then e2e-quick and e2e on one window
 
-Names narrow a tier to the files whose name holds one of them: `unit ob_inbox layout`, `e2e hotkeys_unset`.
+Names narrow a tier to the files whose name holds one of them: `unit ob_quotas layout`, `e2e hotkeys_unset`.
 
 The unit tiers need no Herdr window and never load test/e2e. The e2e tiers need a driver (VAULTR_E2E_DRIVER, see
 docs/develop.md); without one they stop with an error, so a green run always means the tests ran.

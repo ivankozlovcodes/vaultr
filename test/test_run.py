@@ -33,8 +33,8 @@ class Selection(unittest.TestCase):
         return runner.covering(paths, self.texts, self.kit)
 
     def test_a_mod_change_picks_that_mods_tests_and_the_guards(self):
-        got = self.pick("mods/ob-inbox/inbox.js")
-        self.assertIn("test_ob_inbox.py", got)
+        got = self.pick("mods/ob-quotas/quotas.js")
+        self.assertIn("test_ob_quotas.py", got)
         for guard in runner.ALWAYS:
             self.assertIn(guard, got)
         self.assertNotIn("test_ob_graph.py", got)
@@ -107,7 +107,7 @@ class Tiers(unittest.TestCase):
         self.assertEqual(glob.glob(os.path.join(TEST, "e2e", "test*.py")), [])
 
     def test_names_narrow_a_tier(self):
-        self.assertEqual(listed("unit", "ob_inbox", "layout")[1], ["test_layout.py", "test_ob_inbox.py"])
+        self.assertEqual(listed("unit", "ob_quotas", "layout")[1], ["test_layout.py", "test_ob_quotas.py"])
         self.assertEqual(listed("e2e", "hotkeys_unset")[1], ["e2e.full_hotkeys_unset"])
         out = io.StringIO()
         self.assertEqual(runner.main(["unit", "no_such_file"], out=out), 2)
