@@ -56,9 +56,9 @@ Tests come in tiers. One command runs each: `python3 test/run.py <tier>`.
 
 | Tier | What runs | Needs | Takes | Run it |
 |---|---|---|---|---|
-| `quick` (the default) | the unit test files that cover what changed since HEAD, plus the two tree-wide guards (`test_repo.py`, `test_references.py`) | nothing | seconds; every unit file when `kit/` changed | after every change |
+| `quick` (the default) | the unit test files that cover what changed since HEAD, plus the two tree-wide guards (`test_repo.py`, `test_references.py`) | nothing | from about 15 seconds (the two guards) up to the `unit` time, when `kit/` or many mods changed | after every change |
 | `unit` | every unit test file (`test/test_*.py`), each in its own process, several at once | nothing | about a minute | before a commit |
-| `e2e-quick` | `test/e2e/quick_*.py`: what has broken before, on a real window | a driver | about 2 minutes, one app start | after a change to keys or the Hotkeys tab |
+| `e2e-quick` | `test/e2e/quick_*.py`: what has broken before, on a real window | a driver | about 2 minutes, one app start (as last measured on a driver machine) | after a change to keys or the Hotkeys tab |
 | `e2e` | `test/e2e/full_*.py`: the whole Hotkeys matrix and agent naming | a driver | about 9 minutes | before a merge to `main` |
 | `full` | `unit`, then `e2e-quick` and `e2e` on one window | a driver | about 12 minutes | before a merge to `main` or a release |
 
