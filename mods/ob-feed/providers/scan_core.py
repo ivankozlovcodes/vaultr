@@ -1,5 +1,4 @@
 # Core scanner orchestration and generic helpers for assembled agent-process scans.
-import datetime
 import glob
 import json
 import os
@@ -96,19 +95,6 @@ def num(v):
     return v if isinstance(v, (int, float)) and not isinstance(v, bool) else None
 
 
-def iso_ms(s):
-    if not isinstance(s, str):
-        return None
-    try:
-        return int(datetime.datetime.fromisoformat(s.replace("Z", "+00:00")).timestamp() * 1000)
-    except Exception:
-        return None
-
-
-def dangerous(path):
-    return any(seg.lower() == "danger" for seg in str(path).split("/"))
-
-
 def load(path):
     try:
         with open(path, "rb") as f:
@@ -150,16 +136,6 @@ def records_of(path, size=65536):
         if isinstance(r, dict):
             recs.append(r)
     return recs
-
-
-def events_for(pid_id, recs):
-    rd = READERS.get(pid_id)
-    if rd is not None:
-        return rd["events"](recs)
-    for r in READERS.values():
-        if r["sniff"](recs):
-            return r["events"](recs)
-    return []
 
 
 def user_turns_from_events(ev_list):
