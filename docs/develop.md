@@ -87,8 +87,16 @@ into it. None ships with the repo. Without one every e2e test skips, so the full
 # The quick path: run it after every change to the Hotkeys tab (under 3 minutes, one app start)
 VAULTR_E2E_DRIVER=<driver> python3 -m unittest discover -s test/e2e -t test -p 'quick_*.py'
 
+# The full Hotkeys matrix and agent naming tests (see test/e2e/MATRIX.md)
+VAULTR_E2E_DRIVER=<driver> python3 -m unittest discover -s test/e2e -t test -p 'test_*.py'
+
 # One scenario
 VAULTR_E2E_DRIVER=<driver> python3 -m unittest discover -s test/e2e -t test -p 'quick_*.py' -k test_unbound_chord
+
+# Seeded exploratory runner (time-boxed, resumable, shrinks failures)
+VAULTR_E2E_DRIVER=<driver> PYTHONPATH=test python3 -m e2e.explore --duration 1800 --mode mixed --out /tmp/vaultr-explore
+VAULTR_E2E_DRIVER=<driver> PYTHONPATH=test python3 -m e2e.explore --duration 1800 --mode mixed --out /tmp/vaultr-explore --resume
+VAULTR_E2E_DRIVER=<driver> PYTHONPATH=test python3 -m e2e.explore --out /tmp/vaultr-explore --replay /tmp/vaultr-explore/failures/seed-1/shrunk.json
 ```
 
 - `VAULTR_E2E_DRIVER`: the driver command (split like a shell line). `VAULTR_E2E_INSTANCE`: the name passed as
@@ -129,15 +137,31 @@ On Linux a driver can be built from a nested X server (`Xvfb` or `Xephyr`), `her
   `App.where(mod, id)` moves the pointer and asks; `App.click_id` clicks the middle of the box. It follows a row
   wherever it moves, at any window size. A mod opts in by passing its commands to `locateCommand()` and wrapping
   its elements that have ids in `mark()` (`ob-settings` and `ob-menu` do). Off by default: no listener is added.
-- **What the Hotkeys tab shows.** `ob-settings.state[:<action>]` logs the scope, filter, listed rows and footer, and
-  one row's keys, warnings and buttons, from the same row model the view draws. `ob-settings.dump:*` logs `keys()`.
+- **What the Hotkeys tab and panels show.** `ob-settings.state[:<action>]` logs the scope, filter, listed rows and
+  footer, and one row's keys, warnings and buttons, from the same row model the view draws. `ob-settings.dump:*` logs
+  `keys()`. `ob-sessions`, `ob-agents`, `ob-outline`, `ob-graph` and `ob-switcher` each expose a read-only `state`
+  command used by `test_agent_naming.py`; it runs only when asked.
 - **What a key press did.** `Effects.of(chord)` presses the chord and returns what changed: `left`, `right` (a side
   column toggled), `switcher`, `settings` (an overlay opened), `tab+`, `tab-`, `pane+`, `zoom+`, `zoom-`.
+
+### Exploratory runner
+
+`test/e2e/explore.py` drives seeded sequences of real actions across Hotkeys (opening/closing, capturing bound and
+unbound chords, removing, turning off/on, restoring, switching scopes, filtering, rapid bursts, hand edits) and the
+other panels (toggling sidebars, opening views, switching tabs, splitting panes, zooming, bouncing layouts, resizing
+dividers). After every step it checks: the app answers `status`; no error files; no JS exceptions in the log;
+`keys.json` parses and no `keys.error`; no chord pressed during capture ran a command or closed the dialog; visible
+dialog rows match `keys.json`; and `keys()` matches `keys.json`. On a violation it saves the seed, step list,
+screenshot, `keys.json`, `status`, and log under `<out>/failures/seed-<N>/`, delta-debugs a shorter `shrunk.json`,
+appends to `<out>/findings.jsonl` and `<out>/findings.md`, resets the sandbox, and continues. Runs write progress to
+`<out>/state.json` after each seed so `--resume` picks up where an earlier run stopped, and `--replay <file>`
+re-runs any saved sequence.
 
 ### Adding a scenario
 
 1. Pick the file: `quick_*.py` for something that has broken before and must be checked after every change (keep
-   the whole quick path under 3 minutes); `test_*.py` in `test/e2e/` for the rest.
+   the whole quick path under 3 minutes); `test_*.py` in `test/e2e/` for the rest (keep `test/e2e/MATRIX.md` in sync
+   with the Hotkeys scenarios).
 2. Subclass `HotkeysCase` (`hotkeys.py`): each test starts from the fixture `keys.json` (`fixture_keys()`: the
    `global` and `terminal` keys of `fixtures/base-keys.json` plus `keys/vaultr-keys.json`), with the dialog open on
    Hotkeys. Use the page object (`self.hk.add_key`, `remove`, `restore`, `scope`, `filter`, ...): it clicks the

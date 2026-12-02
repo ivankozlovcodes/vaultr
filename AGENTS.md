@@ -33,6 +33,9 @@ under them (it replaced the Subagents panel).
 - End-to-end tests skip unless `VAULTR_E2E_DRIVER` names a driver. After a change to the Hotkeys tab or to keys
   handling, run the quick path when a driver is at hand:
   `VAULTR_E2E_DRIVER=<driver> python3 -m unittest discover -s test/e2e -t test -p 'quick_*.py'`.
+  The full Hotkeys matrix (`test/e2e/MATRIX.md`, `test/e2e/test_hotkeys*.py`), agent naming checks
+  (`test/e2e/test_agent_naming.py`), and seeded exploratory runner (`test/e2e/explore.py`) are documented in
+  `docs/develop.md`.
 
 ## Trying a change
 
