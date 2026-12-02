@@ -26,6 +26,8 @@ const OPEN = "ob-settings.open";
 // While open, the dialog keeps shared OPEN at the time of its last beat; ob-tabs reads a beat older than twice this as closed
 // (mods/ob-tabs/settings_open.js). Not so often: setShared re-renders every mod.
 const BEAT_MS = 5000;
+// How long after keys() changed the key bindings are made a second time.
+const REBIND_MS = 400;
 const LAST_KEY = "tab";
 
 const TABS = [
@@ -130,7 +132,9 @@ export default class Settings extends View {
     if (sig !== this.keysSig) {
       const first = this.keysSig === "";
       this.keysSig = sig;
-      if (!first) cx.timer.after(0, (cx) => this.bindKeys(cx));
+      // The app binds its own keys again when it loads keys.json; ours must come after that (hotkeys.js bindCapture),
+      // so bind at once and once more when the app has surely finished.
+      if (!first) for (const ms of [0, REBIND_MS]) cx.timer.after(ms, (cx) => { if (!this.closed) this.bindKeys(cx); });
     }
     return mark(v_flex().id("root"), "root").key_context("ObSettings").track_focus(this.handle).size_full().min_h(0).bg(t.popover).text_color(t.foreground)
       .on_action("ob_settings.escape", (_e, cx) => this.escape(cx))

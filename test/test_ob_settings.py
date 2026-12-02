@@ -653,7 +653,9 @@ class SettingsOverlayKeys(unittest.TestCase):
             res = subprocess.run([node, "--input-type=module", "-e", code], capture_output=True, text=True, timeout=60)
             self.assertEqual(res.returncode, 0, res.stderr)
             got = json.loads(res.stdout)
-            self.assertEqual(got["bindCount"], 2)  # initial bind in init() + rebind after keys() changed
+            # The initial bind in init(), then two rebinds after keys() changed: at once, and again once the app has
+            # bound its own keys again (the binding made last wins for a chord of the layout).
+            self.assertEqual(got["bindCount"], 3)
             self.assertEqual(got["firstBind"], [{"keystroke": "escape", "action": "ob_settings.escape", "context": "ObSettings"}])
             self.assertEqual(got["keyContext"], "ObSettings")
             self.assertEqual(got["presses"], ["escape"])

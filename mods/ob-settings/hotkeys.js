@@ -69,8 +69,12 @@ function boundChords() {
   try { all = keys() ?? []; } catch { all = []; }
   return captureBindings(all, CAPTURE_CONTEXT);
 }
-// Bind every chord Herdr holds under the capture context (ob-settings calls this when it opens and again each time
-// keys() changes). One bad chord must not lose the rest, so a rejected list is bound one chord at a time.
+// Bind every chord Herdr holds under the capture context. One bad chord must not lose the rest, so a rejected list
+// is bound one chord at a time.
+// Order matters: when the app loads keys.json again it binds its own keys again, and for a chord of the layout the
+// binding made last wins. So this runs when ob-settings opens, after every change of keys() (twice: at once and a
+// moment later, see main.js), and every time a row starts waiting for keys, which makes the capture's bindings the
+// newest at the moment a person presses a chord. Bindings cannot be removed; an older copy is harmless.
 export function bindCapture(cx) {
   if (typeof cx?.bind_keys !== "function") return;
   const list = boundChords();
@@ -253,7 +257,7 @@ class Hotkeys {
     if (verb === "capture") {
       const [action, chord] = arg.includes("@") ? splitAt(arg) : [arg, ""];
       if (!registry().some((r) => r.action === action)) { this.banner = { level: "warn", text: `No command "${action}" in the list.` }; return; }
-      this.startCapture(action);
+      this.startCapture(action, cx);
       if (chord) this.press(chord, cx);
       return;
     }
@@ -289,7 +293,8 @@ class Hotkeys {
     this.pending = null;
   }
 
-  startCapture(action) {
+  startCapture(action, cx) {
+    bindCapture(cx);
     this.pending = null;
     this.capture = action;
     this.liveMods = null;
@@ -769,7 +774,7 @@ class Hotkeys {
             ? iconButton({ id: `hk-cancel-${r.action}`, icon: "x", size: 24, iconSize: S.iconSm, tip: "Cancel (Esc)", onClick: (_e, cx) => { this.endCapture(); cx.notify(); } })
             : iconButton({ id: `hk-add-${r.action}`, icon: "plus", size: 24, iconSize: S.iconSm, disabled: !editable,
               tip: editable ? `Add a key ${scopeWhere(S_)}` : "keys.json can't be edited right now",
-              onClick: (_e, cx) => { this.startCapture(r.action); cx.notify(); } }))))
+              onClick: (_e, cx) => { this.startCapture(r.action, cx); cx.notify(); } }))))
       .children(warns.map((w, i) => mark(h_flex().id(`hk-w-${r.action}-${i}`), `hk-w-${r.action}-${i}`).gap(8).items_center().pl(0).text_size(S.textXs)
         .text_color(w.tone === "blocked" ? t.blocked : w.tone === "warn" ? t.working : t.dim)
         .child(icon(w.tone === "dim" ? "info" : "alert", S.iconXs, w.tone === "blocked" ? t.blocked : w.tone === "warn" ? t.working : t.dim))
