@@ -289,10 +289,15 @@ class App:
     # ------------------------------------------------------------ the log (what the mods' test hooks print)
     def log_text(self):
         path = self.info.get("app_log")
+        if not path and self.info.get("state_dir"):
+            cand = os.path.join(self.info["state_dir"], "app.log")
+            if os.path.isfile(cand):
+                path = cand
         if path and os.path.isfile(path):
             with open(path, encoding="utf-8", errors="replace") as f:
                 return f.read()
-        return self.run("logs", "--lines", "0").stdout
+        out = self.run("logs", "--lines", "0").stdout
+        return out.split("\n=== *.error files ===", 1)[0]
 
     def log_mark(self):
         return len(self.log_text())
@@ -306,7 +311,11 @@ class App:
         self.do(command)
 
         def found():
-            for ln in reversed(self.log_since(mark).splitlines()):
+            chunk = self.log_since(mark)
+            cut = chunk.rfind("\n")
+            if cut < 0:
+                return None
+            for ln in reversed(chunk[:cut].splitlines()):
                 i = ln.find(prefix)
                 if i >= 0:
                     return [ln[i + len(prefix):].strip()]
@@ -353,10 +362,14 @@ class App:
 
     # ------------------------------------------------------------ a known window
     def close_overlays(self):
-        for _ in range(6):
-            if not self.overlays():
+        # Transient "toast" overlays auto-dismiss and do not respond to overlay.close.
+        end = time.monotonic() + 8.0
+        while time.monotonic() < end:
+            ov = self.overlays()
+            if not ov:
                 return
-            self.do("overlay.close")
+            if any(o != "toast" for o in ov):
+                self.do("overlay.close")
             time.sleep(0.15)
         raise AssertionError(f"overlays would not close: {self.overlays()}")
 

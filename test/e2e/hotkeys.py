@@ -105,7 +105,7 @@ class Hotkeys:
     def click(self, ident, timeout=5.0):
         """Click a control of the dialog by id, scrolling the command list first when the control is out of view."""
         box = self.app.wait(lambda: self.where(ident), f"the dialog to draw {ident}", timeout, 0.1)
-        if ident.startswith(("hk-add-", "hk-restore-", "hk-cancel-", "hk-c-", "hk-w-", "hk-wm-", "hk-reassign-", "hk-keep-", "hk-r-")):
+        if ident.startswith(("hk-add-", "hk-restore-", "hk-cancel-", "hk-c-", "hk-w-", "hk-wm-", "hk-on-", "hk-reassign-", "hk-keep-", "hk-r-")):
             box = self.into_view(ident, box)
         self.app.click(box["x"] + box["w"] / 2, box["y"] + box["h"] / 2)
         return box
