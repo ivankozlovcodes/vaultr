@@ -162,7 +162,11 @@ class Hotkeys {
     this.input = InputState.new({ placeholder: "Filter…", value: this.filter });
     this.input.on("change", (_e, cx) => { this.filter = this.input.value(); lsSet("filter", this.filter); cx.notify(); });
     this.inputFocused = true;
-    this.input.on("focus", (_e, cx) => { this.inputFocused = true; cx.notify(); });
+    this.input.on("focus", (_e, cx) => {
+      this.inputFocused = true;
+      if (this.capture) { this.capture = null; this.liveMods = null; }
+      cx.notify();
+    });
     this.input.on("blur", (_e, cx) => { this.inputFocused = false; cx.notify(); });
     this.input.focus();
     cx.timer.after(120, () => { if (!this.capture) this.input.focus(); });

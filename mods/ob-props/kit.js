@@ -646,7 +646,10 @@ export function takeFocus(view, cx, slot, handle, then) {
   if (!f || f.child !== slot || f.at === view.__obFocusAt) return;
   view.__obFocusAt = f.at;
   if (Date.now() - f.at > 4000) return;
-  cx.timer.after(0, (cx) => { handle?.focus(); then?.(cx, f.intent ?? null); cx.notify(); });
+  // Do not steal keyboard focus from an open modal Settings dialog (ob-settings beats every 5 s, TTL 15 s).
+  const openAt = shared("ob-settings.open");
+  const modalOpen = typeof openAt === "number" && openAt > 0 && Date.now() - openAt < 15000;
+  cx.timer.after(0, (cx) => { if (!modalOpen) handle?.focus(); then?.(cx, f.intent ?? null); cx.notify(); });
 }
 
 // ---------------------------------------------------------------- keys

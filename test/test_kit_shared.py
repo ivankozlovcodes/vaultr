@@ -224,6 +224,24 @@ class SharedOnlyKitTests(unittest.TestCase):
         self.assertEqual(panel["result"], "name")
         self.assertEqual(panel["writes"], [])
 
+    def test_takeFocus_does_not_steal_focus_while_settings_dialog_is_open(self):
+        import time
+        now = int(time.time() * 1000)
+        body = """
+            const view = {};
+            let focused = 0, intent = null;
+            const cx = { timer: { after: (_ms, fn) => fn(cx) }, notify: () => {} };
+            const handle = { focus: () => { focused++; } };
+            K.takeFocus(view, cx, "ob-props", handle, (_cx, i) => { intent = i; });
+            return { focused, intent };
+        """
+        for open_val, want_focus in ((now, 0), (False, 1), (now - 20000, 1)):
+            got = run_kit(body, shared_state={
+                "ob-settings.open": open_val,
+                "ob.focus": {"child": "ob-props", "intent": "term:t1", "at": now},
+            })
+            self.assertEqual(got["result"], {"focused": want_focus, "intent": "term:t1"})
+
 
 @unittest.skipUnless(NODE, "node is not installed")
 class ModSharedStateTests(unittest.TestCase):

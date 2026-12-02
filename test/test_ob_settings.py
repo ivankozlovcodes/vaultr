@@ -495,8 +495,9 @@ class HotkeysBehavior(unittest.TestCase):
             gpui_own = {"div", "v_flex", "h_flex", "Input", "InputState", "ScrollHandle", "Scrollbar"}
             gpui_body = (
                 proxy
-                + "export const div = mk, v_flex = mk, h_flex = mk, Input = { new: mk }, "
-                  "InputState = { new: () => ({ on() {}, value: () => '', set_value() {}, focus() {} }) }, "
+                + "export const inputHandlers = {};\n"
+                  "export const div = mk, v_flex = mk, h_flex = mk, Input = { new: mk }, "
+                  "InputState = { new: () => ({ on(ev, fn) { (inputHandlers[ev] ??= []).push(fn); }, value: () => '', set_value() {}, focus() {} }) }, "
                   "ScrollHandle = { new: () => ({ scroll_to_item() {} }) }, Scrollbar = { vertical: mk };\n"
             )
             for nm in sorted((stub_names("gpui-kit") | stub_names("gpui-base")) - gpui_own):
@@ -601,6 +602,18 @@ class HotkeysBehavior(unittest.TestCase):
         self.assertIsNone(got["afterErr"])
         self.assertEqual(got["canceled"], 1)
         self.assertGreaterEqual(got["notifies"], 1)
+
+    def test_focusing_filter_input_cancels_active_capture(self):
+        k = json.dumps({"global": {"ctrl-shift-t": "tab.new"}, "layout:vaultr": {"ctrl-b": "layout.toggle:ob-left"}}, indent=2) + "\n"
+        got = self._run_hotkeys(k, """
+            const { inputHandlers } = await import('./gpui-stub.mjs');
+            h.command('capture', 'layout.toggle:ob-left', cx);
+            const during = h.snapshot().capture;
+            for (const fn of inputHandlers.focus ?? []) fn({}, cx);
+            console.log(JSON.stringify({ during, after: h.snapshot().capture }));
+        """)
+        self.assertEqual(got["during"], "layout.toggle:ob-left")
+        self.assertIsNone(got["after"])
 
 
 class HotkeysCaching(unittest.TestCase):
