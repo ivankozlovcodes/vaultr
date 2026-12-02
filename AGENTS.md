@@ -14,9 +14,16 @@ under them (it replaced the Subagents panel).
 - Green tests mean no known bugs. If a bug is found, the tests were missing a case: first add a test that fails
   because of the bug (run it and see it fail), then fix the bug until it passes. Commit the test and the fix as
   `test: ...` then `fix: ...`, or together in one `fix:` commit; never the fix without the test.
-- Whole suite (about 115 seconds across 910+ tests, no Herdr window needed): `python3 -m unittest discover -s test`
-- One file: `python3 -m unittest discover -s test -p 'test_layout.py'`
-- One class: `cd test && python3 -m unittest test_install.Install`
+- Tiers, all behind `python3 test/run.py <tier>` (`docs/develop.md`, "Tests"): `quick` (the default: the unit test
+  files that cover what changed since HEAD), `unit` (every unit test file, no Herdr window needed), `e2e-quick`
+  (`test/e2e/quick_*.py` on a real window, about 2 minutes), `e2e` (`test/e2e/full_*.py`, about 9 minutes), `full`
+  (all of them).
+- While prototyping: `python3 test/run.py` after each change, then `herdr-app check mods/<name>` for each mod
+  touched, and `python3 test/run.py e2e-quick` when keys or the Hotkeys tab changed and a driver is at hand. The full
+  e2e run is not part of this loop.
+- Before a commit: `python3 test/run.py unit`. Before a merge to `main` or a release: `python3 test/run.py full`.
+- One file: `python3 test/run.py unit layout`. One test: `python3 test/run.py unit install -k test_name`.
+  `python3 -m unittest discover -s test` runs the same unit tests in one process.
 - Each test file imports `home_guard` first: HOME and HERDR_APP_HOME point at a temp folder, and `herdr-app` is a
   stub that only logs. Keep it that way.
 - A mod's own check: `herdr-app check mods/<name>` (it loads the mod and reports errors). Run it after each mod change.
@@ -27,14 +34,14 @@ under them (it replaced the Subagents panel).
   `shared`-only cross-panel state in `test/test_kit_shared.py`; provider folder, boundary, facade, scanner, quota,
   and pinned-output rules in `test/test_provider_*.py` and `test/test_providers_pinned.py`; installer behaviour in
   `test/test_install.py`; the Hotkeys tab on another platform (macOS names and spelling, under node) in
-  `test/test_hotkeys_platform.py`; anything that needs the real app to prove it (a key press really runs or stops
-  running a command, a dialog stays open, a click on a real control) in `test/e2e/`: `quick_*.py` when it has broken
-  before and must be checked after every change, `test_*.py` otherwise (`docs/develop.md`, "End-to-end tests").
-- End-to-end tests skip unless `VAULTR_E2E_DRIVER` names a driver. After a change to the Hotkeys tab or to keys
-  handling, run the quick path when a driver is at hand:
-  `VAULTR_E2E_DRIVER=<driver> python3 -m unittest discover -s test/e2e -t test -p 'quick_*.py'`.
-  The full Hotkeys matrix (`test/e2e/MATRIX.md`, `test/e2e/test_hotkeys*.py`), agent naming checks
-  (`test/e2e/test_agent_naming.py`), and seeded exploratory runner (`test/e2e/explore.py`) are documented in
+  `test/test_hotkeys_platform.py`; the test runner and its tiers in `test/test_run.py`; anything that needs the real
+  app to prove it (a key press really runs or stops running a command, a dialog stays open, a click on a real
+  control) in `test/e2e/`: `quick_*.py` when it has broken before and must be checked after every change,
+  `full_*.py` otherwise (`docs/develop.md`, "End-to-end tests"). No file under `test/e2e/` is named `test_*.py`: the
+  unit suite must never load that folder.
+- End-to-end tests need a driver named by `VAULTR_E2E_DRIVER`: `test/run.py` stops with an error without one, and a
+  file run directly skips. The full Hotkeys matrix (`test/e2e/MATRIX.md`, `test/e2e/full_hotkeys*.py`), agent naming
+  checks (`test/e2e/full_agent_naming.py`), and seeded exploratory runner (`test/e2e/explore.py`) are documented in
   `docs/develop.md`.
 
 ## Trying a change

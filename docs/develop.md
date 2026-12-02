@@ -10,7 +10,8 @@ mods/ob-feed/providers/      agent provider folders (<id>/{manifest.json,scan.py
 mods/insights/               usage dashboard over local coding-agent transcripts (Node indexer)
 mods/obsidian/               Notes panel and daily notes against a configured Obsidian vault
 install.sh                   installer, layout updater, key merger, activator, and uninstaller
-test/                        Python unittest suite (home_guard.py isolates HOME and HERDR_APP_HOME)
+test/                        Python unittest suite (home_guard.py isolates HOME and HERDR_APP_HOME; run.py runs the tiers)
+test/e2e/                    end-to-end tests on a real window: quick_*.py, full_*.py, harness, exploratory runner
 ```
 
 ## Rules
@@ -49,30 +50,70 @@ Detailed checklists for adding a new panel or provider are in [AGENTS.md](../AGE
 - **Test isolation**: every file in `test/` imports `home_guard` first, pointing `HOME` and `HERDR_APP_HOME` at a temp
   folder with a stub `herdr-app` that only logs calls.
 
-## Checks
+## Tests
 
-Run the targeted test file(s) for what you touched, plus `herdr-app check` on modified mods. The full list below
-matches `.github/workflows/check.yml` and should pass before tagging a release:
+Tests come in tiers. One command runs each: `python3 test/run.py <tier>`.
+
+| Tier | What runs | Needs | Takes | Run it |
+|---|---|---|---|---|
+| `quick` (the default) | the unit test files that cover what changed since HEAD, plus the two tree-wide guards (`test_repo.py`, `test_references.py`) | nothing | seconds; every unit file when `kit/` changed | after every change |
+| `unit` | every unit test file (`test/test_*.py`), each in its own process, several at once | nothing | about a minute | before a commit |
+| `e2e-quick` | `test/e2e/quick_*.py`: what has broken before, on a real window | a driver | about 2 minutes, one app start | after a change to keys or the Hotkeys tab |
+| `e2e` | `test/e2e/full_*.py`: the whole Hotkeys matrix and agent naming | a driver | about 9 minutes | before a merge to `main` |
+| `full` | `unit`, then `e2e-quick` and `e2e` on one window | a driver | about 12 minutes | before a merge to `main` or a release |
+
+- A tier is a set of files: `test/test_*.py` is unit, `test/e2e/quick_*.py` is e2e-quick, `test/e2e/full_*.py` is e2e.
+  The unit tiers never load `test/e2e/`, with or without a driver in the environment.
+- Names after the tier narrow it to the files whose name holds one of them, and `-k` picks tests as `unittest` does:
+  `python3 test/run.py unit layout keys`, `python3 test/run.py e2e hotkeys_unset`,
+  `python3 test/run.py e2e-quick -k test_unbound_chord`.
+- `-n` prints what a tier would run. `-j N` sets how many unit test files run at once (default: one per core, at most
+  eight). `--since main` makes `quick` compare with `main` instead of HEAD.
+- The e2e tiers stop with an error when `VAULTR_E2E_DRIVER` is not set: they never skip, so a green run means the
+  tests ran. The unit tiers fail a file that prints a `ResourceWarning`.
+- The test files stay plain `unittest`: `python3 -m unittest discover -s test` runs the unit suite in one process,
+  and `python3 -m unittest discover -s test/e2e -t test -p 'quick_*.py'` one e2e tier.
+
+### Quick prototyping
+
+The loop while a change is in progress. It needs no Herdr window for the tests, and no full e2e run.
+
+1. After a `kit/` edit: `./kit/sync.sh`.
+2. `python3 test/run.py`. It picks the unit test files by what changed: a mod's files select the tests that name that
+   mod, a `kit/` file selects every unit file, and the two guards always run. It ends with the next commands to run.
+3. `herdr-app check mods/<name>` for each mod touched (the runner prints the line).
+4. Only when the change touches keys or the Hotkeys tab (`keys/`, `mods/ob-settings/`, `mods/ob-menu/`,
+   `test/e2e/`), and a driver is at hand: `VAULTR_E2E_DRIVER=<driver> python3 test/run.py e2e-quick`. For one
+   scenario add `-k <test name>`.
+5. Before the commit: `python3 test/run.py unit`.
+
+`quick` selects by name, so it can miss a test that covers a file without naming its mod. That is why the commit
+waits for `unit`, and the merge for the full run.
+
+### Full run
+
+Before a merge to `main` and before a release. With a driver:
 
 ```bash
-# Sync kit copies after any kit/ edit
-./kit/sync.sh
+VAULTR_E2E_DRIVER=<driver> python3 test/run.py full
+```
 
+It runs every unit test file, then `quick_*.py` and `full_*.py` on one window, and stops at the first tier that
+fails. Without a driver the same checks run in two places: `python3 test/run.py unit` here, and
+`python3 test/run.py e2e-quick` and `python3 test/run.py e2e` on the machine that has one.
+
+The other release checks match `.github/workflows/check.yml`:
+
+```bash
 # Validate JSON manifests, layout, and keys
 for f in layouts/*.json keys/*.json mods/*/mod.json; do python3 -m json.tool "$f" >/dev/null; done
-
-# Check individual mods in Herdr
-herdr-app check mods/<name>
-
-# Targeted test file
-PYTHONDONTWRITEBYTECODE=1 python3 -W error::ResourceWarning -m unittest discover -s test -p 'test_layout.py'
-
-# Full test suite (940+ tests, no Herdr window needed)
-PYTHONDONTWRITEBYTECODE=1 python3 -W error::ResourceWarning -m unittest discover -s test
 
 # Installer smoke test in a scratch folder
 app_dir="$(mktemp -d)" && HERDR_APP_HOME="$app_dir" ./install.sh && HERDR_APP_HOME="$app_dir" ./install.sh --uninstall && rm -rf "$app_dir"
 ```
+
+After a change to the harness, to the page object (`test/e2e/hotkeys.py`) or to how keys are captured, also give the
+exploratory runner a time box (see "Exploratory runner").
 
 ## End-to-end tests
 
@@ -81,17 +122,19 @@ app_dir="$(mktemp -d)" && HERDR_APP_HOME="$app_dir" ./install.sh && HERDR_APP_HO
 there are. Unit tests cannot see a chord that the app runs before a mod gets the key press; these can.
 
 The tests need a driver: a command that starts a throwaway Herdr window with this repo installed and injects input
-into it. None ships with the repo. Without one every e2e test skips, so the full test suite stays fast and green.
+into it. None ships with the repo. The unit suite never loads `test/e2e/`, so it stays fast with or without one.
+Pass the driver on the command line of an e2e run; there is no need to export it.
 
 ```bash
-# The quick path: run it after every change to the Hotkeys tab (under 3 minutes, one app start)
-VAULTR_E2E_DRIVER=<driver> python3 -m unittest discover -s test/e2e -t test -p 'quick_*.py'
+# What has broken before: after every change to keys or the Hotkeys tab (about 2 minutes, one app start)
+VAULTR_E2E_DRIVER=<driver> python3 test/run.py e2e-quick
 
-# The full Hotkeys matrix and agent naming tests (see test/e2e/MATRIX.md)
-VAULTR_E2E_DRIVER=<driver> python3 -m unittest discover -s test/e2e -t test -p 'test_*.py'
+# The whole matrix and agent naming (about 9 minutes; see test/e2e/MATRIX.md), or some of its files
+VAULTR_E2E_DRIVER=<driver> python3 test/run.py e2e
+VAULTR_E2E_DRIVER=<driver> python3 test/run.py e2e hotkeys_unset agent_naming
 
 # One scenario
-VAULTR_E2E_DRIVER=<driver> python3 -m unittest discover -s test/e2e -t test -p 'quick_*.py' -k test_unbound_chord
+VAULTR_E2E_DRIVER=<driver> python3 test/run.py e2e-quick -k test_unbound_chord
 
 # Seeded exploratory runner (time-boxed, resumable, shrinks failures)
 VAULTR_E2E_DRIVER=<driver> PYTHONPATH=test python3 -m e2e.explore --duration 1800 --mode mixed --out /tmp/vaultr-explore
@@ -140,7 +183,7 @@ On Linux a driver can be built from a nested X server (`Xvfb` or `Xephyr`), `her
 - **What the Hotkeys tab and panels show.** `ob-settings.state[:<action>]` logs the scope, filter, listed rows and
   footer, and one row's keys, warnings and buttons, from the same row model the view draws. `ob-settings.dump:*` logs
   `keys()`. `ob-sessions`, `ob-agents`, `ob-outline`, `ob-graph` and `ob-switcher` each expose a read-only `state`
-  command used by `test_agent_naming.py`; it runs only when asked.
+  command used by `full_agent_naming.py`; it runs only when asked.
 - **What a key press did.** `Effects.of(chord)` presses the chord and returns what changed: `left`, `right` (a side
   column toggled), `switcher`, `settings` (an overlay opened), `tab+`, `tab-`, `pane+`, `zoom+`, `zoom-`.
 
@@ -160,8 +203,8 @@ re-runs any saved sequence.
 ### Adding a scenario
 
 1. Pick the file: `quick_*.py` for something that has broken before and must be checked after every change (keep
-   the whole quick path under 3 minutes); `test_*.py` in `test/e2e/` for the rest (keep `test/e2e/MATRIX.md` in sync
-   with the Hotkeys scenarios).
+   the whole quick path under 3 minutes); `full_*.py` in `test/e2e/` for the rest (keep `test/e2e/MATRIX.md` in sync
+   with the Hotkeys scenarios). Never `test_*.py`: the unit suite would load it.
 2. Subclass `HotkeysCase` (`hotkeys.py`): each test starts from the fixture `keys.json` (`fixture_keys()`: the
    `global` and `terminal` keys of `fixtures/base-keys.json` plus `keys/vaultr-keys.json`), with the dialog open on
    Hotkeys. Use the page object (`self.hk.add_key`, `remove`, `restore`, `scope`, `filter`, ...): it clicks the
@@ -193,7 +236,7 @@ re-runs any saved sequence.
 ## Releasing
 
 1. Move entries under `## Unreleased` in [CHANGELOG.md](../CHANGELOG.md) into a new `## X.Y.Z` section.
-2. Run the full checks above on a clean `main`.
+2. Run the full run above ("Full run") on a clean `main`.
 3. Commit the changelog update, create an annotated tag, and push:
    ```bash
    git tag -a vX.Y.Z -m "vX.Y.Z"
