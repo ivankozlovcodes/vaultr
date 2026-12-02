@@ -5,7 +5,7 @@
 import { div, svg, image } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import {
-  theme, run, exec, openOverlay, closeOverlay, layout, shared, setShared, keys, spaces, agents,
+  theme, run, exec, openOverlay, layout, shared, setShared, keys, spaces, agents,
   terminals, panes, focused, home, appHome, readTextFile, window as appWindow,
 } from "herdr";
 
@@ -183,11 +183,6 @@ export function alpha(c, a) {
   if (hex.length === 8) { base = parseInt(hex.slice(6), 16) / 255; hex = hex.slice(0, 6); }
   const v = Math.max(0, Math.min(255, Math.round(base * a * 255)));
   return `#${hex}${v.toString(16).padStart(2, "0")}`;
-}
-// The color of an agent status word (working, blocked, done, idle) or a run state.
-export function statusColor(t, s) {
-  const k = normStatus(s);
-  return k === "failed" ? t.blocked : t[k] ?? t.dim;
 }
 
 // ---------------------------------------------------------------- icons
