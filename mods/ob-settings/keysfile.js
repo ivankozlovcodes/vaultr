@@ -10,6 +10,11 @@
 // The scope the Hotkeys tab opens on, every time (it is not remembered between openings).
 export const DEFAULT_SCOPE = "layout:vaultr";
 
+// The action of a key that is turned off in a section: Herdr's own word for "this is not a shortcut here, the
+// program gets the key". A more specific section wins, so `"cmd-w": "terminal"` in a layout stops a key that
+// All layouts binds, without touching All layouts.
+export const OFF_ACTION = "terminal";
+
 // ------------------------------------------------------------------ chords
 const MOD_WORDS = {
   ctrl: "ctrl", control: "ctrl", secondary: "ctrl",
@@ -383,7 +388,9 @@ export function deepEqual(a, b) {
 }
 
 // op: { kind: "bind", chord, action, force } | { kind: "unbind", chord, action } |
-//     { kind: "clear", action } | { kind: "restore", action, defaults, order? }
+//     { kind: "clear", action } | { kind: "restore", action, defaults, order? } |
+//     { kind: "off", chord } (the chord stops being a shortcut in this section) |
+//     { kind: "on", chord } (takes that back)
 // -> { text (new file text, === input when nothing changed), changed, conflict?, took? }
 // Throws when the input isn't valid JSON, the section isn't an object, or the result would not
 // mean exactly "the same file with this one section changed".
@@ -400,6 +407,11 @@ export function applyEdit(text, scope, op) {
   } else if (op.kind === "unbind") r = unbindPairs(pairs, op.chord, op.action);
   else if (op.kind === "clear") r = clearPairs(pairs, op.action);
   else if (op.kind === "restore") r = restorePairs(pairs, op.action, op.defaults ?? [], op.order);
+  else if (op.kind === "off") {
+    const chord = writeForm(op.chord);
+    if (!chord) throw new Error(`"${op.chord}" is not a key chord`);
+    r = bindPairs(pairs, chord, OFF_ACTION, false);
+  } else if (op.kind === "on") r = unbindPairs(pairs, op.chord, OFF_ACTION);
   else throw new Error(`unknown edit ${op.kind}`);
   if (r.conflict || !r.changed) return { text: parsed.text, changed: false, conflict: r.conflict };
   const next = withSection(parsed, scope, r.pairs);

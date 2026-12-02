@@ -1,7 +1,8 @@
 // hotkeys.js: the Hotkeys tab of ob-settings. Obsidian's Settings > Hotkeys for Herdr. Every command
 // of the Vaultr layout, the Sessions panel, Herdr itself and terminals, with its keys in the chosen
 // keys.json section ("scope"): add (+, then press the keys), remove (x on a key), restore default,
-// conflicts in red, keys a terminal treats differently in amber, inherited keys dimmed.
+// conflicts in red, keys a terminal treats differently in amber, inherited keys dimmed. The x on an
+// inherited key turns it off in the scope being edited (the row then offers Turn on).
 // A second sub-tab ("Layout") holds the window buttons and the plain-Ctrl keys this layout takes from
 // terminal programs, each with a button to give it back.
 //
@@ -15,6 +16,7 @@
 //   capture:<action>[@<chord>]   start "+" capture for that row (with a chord: also press it)
 //   key:<chord>                  a key press during capture (the same path as on_key_down)
 //   bind:<action>@<chord>  remove:<action>@<chord>  restore:<action>
+//   off:<action>@<chord>  on:<action>@<chord>   turn an inherited key off in this scope, and back on
 //   reassign  cancel             answer a conflict ("Ctrl+B is already X")
 //   window-buttons:<auto|always|never>   give-back:<chord>   focus
 //   dump[:<section>|:*]          log keys() for a section (what Herdr really uses) to stdout; `*`: every section
@@ -26,7 +28,7 @@ import { v_flex, h_flex, InputState, Input, ScrollHandle, Scrollbar } from "gpui
 import { keys, appHome, readTextFile, writeTextFile, shared, setShared, settings, window as appWindow } from "herdr";
 import { S, tc, alpha, icon, iconButton, chordParts, openMenu, tilde, mark } from "./kit.js";
 import { menuAnchor } from "./menu_anchor.js";
-import { parseKeys, applyEdit, moveKey, effectivePairs, canon, writeForm, captureKeystroke, captureBindings, boundElsewhere, DEFAULT_SCOPE, scopeInfo, scopeWarning, listedIn, panelOnlyTag } from "./keysfile.js";
+import { parseKeys, applyEdit, moveKey, effectivePairs, canon, writeForm, captureKeystroke, captureBindings, boundElsewhere, DEFAULT_SCOPE, OFF_ACTION, scopeInfo, scopeWarning, listedIn, panelOnlyTag } from "./keysfile.js";
 import { registry, GROUPS, LAYOUT_SCOPE, SESSIONS_SCOPE, defaultsIn, chainOf, scopeTitle, scopeShort, scopeWhere, titleFor } from "./registry.js";
 
 const FIXED_SCOPES = [LAYOUT_SCOPE, "global", "terminal", SESSIONS_SCOPE];
@@ -39,7 +41,7 @@ const SCOPE_ABOUT = {
 const ASSIGNED = [["all", "All"], ["assigned", "Assigned"], ["unassigned", "Unassigned"]];
 const WINDOW_BUTTONS = [["auto", "Automatic"], ["always", "Always"], ["never", "Never"]];
 const VERBS = new Set(["focus", "section", "scope", "filter", "assigned", "capture", "key", "bind", "remove", "restore",
-  "reassign", "cancel", "window-buttons", "give-back", "dump", "state"]);
+  "reassign", "cancel", "window-buttons", "give-back", "dump", "state", "off", "on"]);
 // Keys programs rely on (AGENTS.md "Keys"), named so a warning can say what is lost.
 const PROGRAM_CTRL = {
   a: "start of line", b: "cursor back / tmux prefix", c: "interrupt", d: "end of input", e: "end of line",
@@ -259,6 +261,7 @@ class Hotkeys {
     if (verb === "bind") { const [action, chord] = splitAt(arg); if (action && chord) this.bind(action, chord, false, cx); return; }
     if (verb === "remove") { const [action, chord] = splitAt(arg); if (action && chord) this.edit({ kind: "unbind", action, chord }, cx); return; }
     if (verb === "restore") { if (arg) this.restore(arg, cx); return; }
+    if (verb === "off" || verb === "on") { const [action, chord] = splitAt(arg); if (action && chord) this.turn(verb, action, chord, cx); return; }
     if (verb === "reassign") { this.reassign(cx); return; }
     if (verb === "cancel") { this.cancel(); return; }
     if (verb === "window-buttons") { this.setWindowButtons(arg); return; }
@@ -345,6 +348,20 @@ class Hotkeys {
   // A key of a panel section moves to the Vaultr layout (queued like any edit).
   moveToLayout(from, chord, action, cx) {
     this.edit({ kind: "move", scope: from, to: LAYOUT_SCOPE, chord, action }, cx);
+  }
+  // An inherited key stops (off) or works again (on) in a scope, by a line in that scope that gives the key to the
+  // program. Off is for a key that runs `action` here now; on, for one that was turned off (in `where`: the section
+  // that holds the line, this scope when not given).
+  turn(kind, action, chord, cx, where) {
+    const S_ = this.scope;
+    const chip = this.chips({ action }, S_, this.sections(), registry()).find((c) => c.kind === "inherited" && canon(c.chord) === canon(chord));
+    if (kind === "off") {
+      if (!chip || chip.over) { this.banner = { level: "warn", text: `${label(chord)} does not run ${this.titleOf(action, registry())} ${scopeWhere(S_)}, so there is nothing to turn off.` }; return; }
+      this.edit({ kind: "off", action, chord: chip.chord }, cx);
+      return;
+    }
+    const scope = where ?? (chip?.over?.action === OFF_ACTION ? chip.over.section : S_);
+    this.edit({ kind: "on", action, chord, scope }, cx);
   }
   restore(action, cx) {
     const row = registry().find((r) => r.action === action);
@@ -453,6 +470,8 @@ class Hotkeys {
     if (op.kind === "bind") return `Saved: ${label(op.chord)} → ${t} · ${where}${tookText}`;
     if (op.kind === "unbind") return `Removed ${label(op.chord)} from ${t} · ${where}`;
     if (op.kind === "clear") return `Cleared the keys of ${t} · ${where}`;
+    if (op.kind === "off") return `Turned off ${label(op.chord)} (${t}) ${scopeWhere(scope)}`;
+    if (op.kind === "on") return `Turned on ${label(op.chord)} (${t}) ${scopeWhere(scope)}`;
     return `Restored the default keys of ${t} · ${where}${tookText}`;
   }
 
@@ -522,6 +541,10 @@ class Hotkeys {
         warns.push({ tone: "blocked", text: asked ? `${label(c.chord)} is being assigned to ${c.conflictTitles.join(", ")}` : `${label(c.chord)} is also ${c.conflictTitles.join(", ")}` });
       }
       else if (c.shadowed) warns.push({ tone: "blocked", text: `${label(c.chord)} is listed twice in keys.json; the later entry wins` });
+      else if (c.over?.action === OFF_ACTION) {
+        warns.push({ tone: "dim", text: `${label(c.chord)} (${scopeShort(c.from)}) is turned off ${scopeWhere(c.over.section)}`,
+          on: editable ? { section: c.over.section, chord: c.chord } : null, button: "Turn on" });
+      }
       else if (c.over) warns.push({ tone: "dim", text: `${label(c.chord)} (${scopeShort(c.from)}) is used by ${c.overTitle} ${scopeWhere(c.over.section)}` });
     }
     // A key of another command that only lives in a panel: tagged, with a move to the Vaultr layout.
@@ -565,16 +588,17 @@ class Hotkeys {
             from: c.from ?? null, over: c.over?.action ?? null, conflict: c.conflict ?? [], shadowed: Boolean(c.shadowed),
             removable: this.removable(c, m.editable),
           })),
-          warns: m.warns.map((w, i) => ({ id: `hk-w-${r.action}-${i}`, tone: w.tone, text: w.text, button: w.pending ? "Reassign" : (w.moveAll?.length || w.moveFrom) ? w.button : null })),
+          warns: m.warns.map((w, i) => ({ id: `hk-w-${r.action}-${i}`, tone: w.tone, text: w.text, button: w.pending ? "Reassign" : (w.moveAll?.length || w.moveFrom || w.on) ? w.button : null })),
         };
       }
     }
     return out;
   }
 
-  // Whether a chip has an x.
+  // Whether a chip has an x: a key of this scope (the x removes it), or an inherited key that runs here (the x turns
+  // it off here). An inherited key something already overrides here does not run, so it has none.
   removable(c, editable) {
-    return c.kind === "own" && editable;
+    return editable && (c.kind === "own" || (c.kind === "inherited" && !c.over));
   }
 
   // The capture chip's text: the modifiers held so far, as this platform names them.
@@ -760,6 +784,10 @@ class Hotkeys {
         .when(Boolean(w.moveFrom), (el) => el.child(this.smallButton(t, `hk-wm-${r.action}-${i}`, w.button, false, (_e, cx) => {
           this.moveToLayout(w.moveFrom.section, w.moveFrom.chord, r.action, cx);
           cx.notify();
+        })))
+        .when(Boolean(w.on), (el) => el.child(this.smallButton(t, `hk-on-${r.action}-${i}`, w.button, false, (_e, cx) => {
+          this.turn("on", r.action, w.on.chord, cx, w.on.section);
+          cx.notify();
         })))));
   }
 
@@ -784,7 +812,11 @@ class Hotkeys {
     if (c.kind === "pending") tips.push(`Already ${c.conflictTitles.join(", ")}: Reassign or Cancel`);
     if (c.conflict?.length && c.kind !== "pending") tips.push(`Also bound to ${c.conflictTitles.join(", ")} ${scopeWhere(this.scope)}`);
     if (c.shadowed) tips.push("keys.json lists this key twice; the later entry wins");
-    if (inherited) tips.push(c.over ? `From ${scopeTitle(c.from)}; overridden: ${scopeWhere(c.over.section)} it does ${c.overTitle}` : `From ${scopeTitle(c.from)}. Switch the scope to edit it there.`);
+    if (inherited) {
+      tips.push(c.over?.action === OFF_ACTION ? `From ${scopeTitle(c.from)}; turned off ${scopeWhere(c.over.section)}`
+        : c.over ? `From ${scopeTitle(c.from)}; overridden: ${scopeWhere(c.over.section)} it does ${c.overTitle}`
+          : `From ${scopeTitle(c.from)}. The x turns it off ${scopeWhere(this.scope)}; switch the scope to edit it there.`);
+    }
     if (c.term) tips.push(`In a terminal this key does ${c.termTitle}`);
     if (c.takes) tips.push(`Terminal programs don't get Ctrl+${c.takes.toUpperCase()} (${PROGRAM_CTRL[c.takes] ?? "their own use"}) while this is bound`);
     const removable = this.removable(c, editable);
@@ -796,8 +828,13 @@ class Hotkeys {
       .when(inherited, (el) => el.child(div().text_size(10).font_normal().text_color(t.dim).child(scopeShort(c.from))))
       .when(removable, (el) => el.child(mark(h_flex().id(`${id}-x`), `${id}-x`).size(16).rounded(3).items_center().justify_center().cursor_pointer()
         .text_color(alpha(fg, 0.55)).hover((s) => s.bg(t.hover).text_color(t.foreground))
-        .tooltip("Remove this key")
-        .on_click((_e, cx) => { cx.stop_propagation(); this.edit({ kind: "unbind", action: r.action, chord: c.chord }, cx); cx.notify(); })
+        .tooltip(inherited ? `Turn this key off ${scopeWhere(this.scope)}` : "Remove this key")
+        .on_click((_e, cx) => {
+          cx.stop_propagation();
+          if (inherited) this.turn("off", r.action, c.chord, cx);
+          else this.edit({ kind: "unbind", action: r.action, chord: c.chord }, cx);
+          cx.notify();
+        })
         .child(icon("x", 11))));
   }
 
