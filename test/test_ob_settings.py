@@ -828,6 +828,15 @@ class SettingsOverlayKeys(unittest.TestCase):
 
 FEEDBACK_RULES = os.path.join(ROOT, "mods", "ob-settings", "feedback_rules.js")
 FEEDBACK_TAB = os.path.join(ROOT, "mods", "ob-settings", "feedback.js")
+FOLDER_TAB = os.path.join(ROOT, "mods", "ob-settings", "folder_tab.js")
+
+
+def stage_folder_tab(mod_dir):
+    """folder_tab.js (what the Vault and Feedback tabs share) next to a staged tab, on the same stand-in modules."""
+    src = Path(FOLDER_TAB).read_text(encoding="utf-8")
+    for name in ("gpui-kit", "gpui-base", "herdr"):
+        src = src.replace(f'from "{name}"', f'from "./{name}.js"')
+    (Path(mod_dir) / "folder_tab.js").write_text(src, encoding="utf-8")
 SETTINGS_MAIN = os.path.join(ROOT, "mods", "ob-settings", "main.js")
 
 
@@ -921,6 +930,7 @@ class FeedbackTabWiring(unittest.TestCase):
                    .replace('from "fs/promises"', 'from "./fs-sandbox.js"')
                    .replace('from "herdr"', 'from "./herdr.js"'))
             (mod_dir / "feedback.js").write_text(src, encoding="utf-8")
+            stage_folder_tab(mod_dir)
             (mod_dir / "package.json").write_text('{"type":"module"}\n', encoding="utf-8")
             # Enforce Herdr's real gpui-kit fs/promises sandbox: synchronous throws outside roots.
             (mod_dir / "fs-sandbox.js").write_text(
@@ -1060,6 +1070,7 @@ class FolderDrop(unittest.TestCase):
                    .replace('from "fs/promises"', 'from "node:fs/promises"')
                    .replace('from "herdr"', 'from "./herdr.js"'))
             (mod_dir / "vault.js").write_text(src, encoding="utf-8")
+            stage_folder_tab(mod_dir)
             (mod_dir / "package.json").write_text('{"type":"module"}\n', encoding="utf-8")
             (mod_dir / "gpui-kit.js").write_text(
                 "export const drops = new Map();\n"
@@ -1161,6 +1172,7 @@ class FolderDrop(unittest.TestCase):
                    .replace('from "fs/promises"', 'from "node:fs/promises"')
                    .replace('from "herdr"', 'from "./herdr.js"'))
             (mod_dir / "feedback.js").write_text(src, encoding="utf-8")
+            stage_folder_tab(mod_dir)
             (mod_dir / "package.json").write_text('{"type":"module"}\n', encoding="utf-8")
             (mod_dir / "gpui-kit.js").write_text(
                 "export const drops = new Map();\n"

@@ -25,8 +25,8 @@
 
 import { div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, ScrollHandle, Scrollbar } from "gpui-base";
-import { keys, appHome, readTextFile, writeTextFile, shared, setShared, settings, window as appWindow } from "herdr";
-import { S, alpha, icon, iconButton, chordParts, openMenu, tilde, mark, lsGet, lsSet } from "./kit.js";
+import { keys, appHome, readTextFile, writeTextFile, settings, window as appWindow } from "herdr";
+import { S, alpha, icon, iconButton, chordParts, openMenu, tilde, mark, lsGet, lsSet, getSettings, updateSettings } from "./kit.js";
 import { menuAnchor } from "./menu_anchor.js";
 import { parseKeys, applyEdit, moveKey, effectivePairs, canon, writeForm, captureKeystroke, captureBindings, boundElsewhere, DEFAULT_SCOPE, OFF_ACTION, scopeInfo, scopeWarning, listedIn, panelOnlyTag } from "./keysfile.js";
 import { registry, GROUPS, LAYOUT_SCOPE, SESSIONS_SCOPE, defaultsIn, chainOf, scopeTitle, scopeShort, scopeWhere, titleFor } from "./registry.js";
@@ -430,8 +430,7 @@ class Hotkeys {
   }
   setWindowButtons(v) {
     if (!WINDOW_BUTTONS.some(([k]) => k === v)) return;
-    const cur = shared("ob.settings");
-    setShared("ob.settings", { ...(cur && typeof cur === "object" ? cur : {}), windowButtons: v });
+    updateSettings((s) => ({ ...s, windowButtons: v }));
   }
 
   // ---------------------------------------------------------------- writing keys.json
@@ -910,8 +909,7 @@ class Hotkeys {
 
   // ---------------------------------------------------------------- the Layout sub-tab
   layoutTab(t) {
-    const cur = shared("ob.settings");
-    const wb = (cur && typeof cur === "object" && cur.windowButtons) || "auto";
+    const wb = getSettings().windowButtons || "auto";
     const w = appWindow();
     const rowEl = (title, about, control) => h_flex().w_full().gap(16).py(14).items_center().border_b(1).border_color(t.border)
       .child(v_flex().flex_1().min_w(0).gap(3)
