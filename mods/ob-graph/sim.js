@@ -13,6 +13,7 @@
 import {
   forceSimulation, forceManyBody, forceLink, forceCollide, forceRadial, forceX, forceY,
 } from "./vendor/d3-force/src/index.js";
+import { adjacency } from "./shape.js";
 
 // Quartz's defaults. graph.inline.ts reads them as data-cfg from Graph.tsx: local = the page's graph, global = all of it.
 export const QUARTZ = {
@@ -170,16 +171,6 @@ export function hash01(s) {
 export function createSim() {
   // d3-force's constructor would start d3-timer, which needs setTimeout; the stepper is inert (see vendor/d3-force).
   return { d3: forceSimulation([]).velocityDecay(VELOCITY_DECAY).alphaDecay(ALPHA_DECAY), pos: new Map(), sig: null, settings: null, dragKey: null };
-}
-
-// Undirected neighbours of every key.
-function adjacency(edges) {
-  const adj = new Map();
-  for (const [a, b] of edges) {
-    (adj.get(a) ?? adj.set(a, []).get(a)).push(b);
-    (adj.get(b) ?? adj.set(b, []).get(b)).push(a);
-  }
-  return adj;
 }
 
 // Quartz's hover (graph.inline.ts 219-247): the node and every node one link away.

@@ -8,6 +8,16 @@
 // paneShape(tabId, panes): panes = [{ pane, label }] in order. Returns { nodes: [{ key, kind: "p", label, pane }],
 // edges: [[a, b, "sibling"]] }. Two panes with the same label get a number each ("Code agent 1", "Code agent 2").
 
+// Undirected neighbours of every key: edges [[a, b, ...]] -> Map(key -> [keys]).
+export function adjacency(edges) {
+  const adj = new Map();
+  for (const [a, b] of edges) {
+    (adj.get(a) ?? adj.set(a, []).get(a)).push(b);
+    (adj.get(b) ?? adj.set(b, []).get(b)).push(a);
+  }
+  return adj;
+}
+
 export function paneLabels(labels) {
   const base = labels.map((l) => (typeof l === "string" && l.trim() ? l.trim() : "Terminal"));
   const count = new Map();

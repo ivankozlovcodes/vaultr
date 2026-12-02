@@ -1052,6 +1052,7 @@ class FolderDrop(unittest.TestCase):
             mod_dir = Path(tmp, "mod")
             mod_dir.mkdir()
             shutil.copy(RULES, mod_dir / "vault_rules.js")
+            shutil.copy(Path(RULES).parent / "touches.js", mod_dir / "touches.js")
             src = Path(ROOT, "mods", "ob-settings", "vault.js").read_text(encoding="utf-8")
             src = (src
                    .replace('from "gpui-kit"', 'from "./gpui-kit.js"')

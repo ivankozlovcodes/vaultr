@@ -2,16 +2,9 @@
 // test/test_ob_settings.py can run them through node. vault.js does the file reads and writes.
 //
 // The tab sets one key, the vault folder. Null means "remove this key" (an empty field clears it).
-// Everything returns new objects. expandPath is the rule of mods/obsidian/config.js, copied here:
-// mods do not import each other.
-const ABSOLUTE = /^([A-Za-z]:[\\/]|\/|\\\\)/;
-export function expandPath(p, home) {
-  const s = String(p ?? "").trim();
-  if (!s) return null;
-  if (s === "~" || s.startsWith("~/")) return (home + s.slice(1)).replace(/\/+$/, "");
-  if (ABSOLUTE.test(s)) return s.replace(/(.)[\\/]+$/, "$1");
-  return null;
-}
+// Everything returns new objects. expandPath is the kit's (touches.js): the same rule as mods/obsidian/config.js.
+import { expandPath } from "./touches.js";
+export { expandPath };
 
 // The value to store for a typed vault folder: { value } (null removes the key) or { error } (not saved).
 // The folder must be a full path; the obsidian mod refuses a relative one.

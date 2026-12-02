@@ -21,18 +21,10 @@
 // keeps everything, finished subagents too.
 
 import { activityOf } from "./agents.js";
+import { adjacency } from "./shape.js";
 
 const SUBAGENT = new Set(["r", "c", "h"]);
 const TOUCHED = new Set(["n", "a"]);      // a note (n) or an artifact (a): see touch_shape.js
-
-function adjacency(edges) {
-  const adj = new Map();
-  for (const [a, b] of edges) {
-    (adj.get(a) ?? adj.set(a, []).get(a)).push(b);
-    (adj.get(b) ?? adj.set(b, []).get(b)).push(a);
-  }
-  return adj;
-}
 
 // The nodes and edges among `keep`, in the graph's order.
 function restrict(graph, keep) {
