@@ -17,6 +17,7 @@ import {
   machineOf, ago, takeFocus, isShown, followTarget, lsGet, lsSet,
   splitCmd,
 } from "./kit.js";
+import { normMachineMode } from "./machines.js";
 import { mergeMachineQuotas, formatWindow, matchSessionPool } from "./quotas.js";
 
 const TTL = 5 * 60_000;
@@ -28,12 +29,6 @@ const SHARED_KEY = "ob.quotas";
 const mkey = (m) => m ?? "local";
 const providerIdOf = (p) => p?.id ?? p?.provider ?? "";
 const windowLabelOf = (w) => w?.label ?? w?.name ?? "";
-
-function normMachineMode(v) {
-  if (v === "follow" || v === "local") return v;
-  if (typeof v === "string" && v.startsWith("remote:") && v.length > 7) return v;
-  return "follow";
-}
 
 function modelFromArgv(argv) {
   const list = Array.isArray(argv) ? argv : [];
