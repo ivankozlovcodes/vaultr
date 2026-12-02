@@ -117,14 +117,18 @@ export function captureAction(chord) {
 
 // The bindings that let the key capture take a chord some command already uses. The app runs a bound chord before
 // a mod's on_key_down sees it, so while a row waits for keys each bound chord is bound again under the capture's
-// key context (a deeper context wins). all: keys() rows [{ keys, action }]. Chords of two strokes, an empty one,
-// and plain Escape and Backspace (the capture's own cancel and clear) are left out. -> [{ keystroke, action, context }].
+// key context (a deeper context wins). For a multi-stroke chord ("ctrl-k ctrl-s"), its first stroke is bound so
+// pressing it reaches capture (which refuses it) instead of leaving the app waiting for a second stroke.
+// all: keys() rows [{ keys, action }]. Empty chords and plain Escape and Backspace (capture's cancel and clear)
+// are left out. -> [{ keystroke, action, context }].
 export function captureBindings(all, context) {
   const out = [];
   const seen = new Set();
   for (const k of all ?? []) {
-    const chord = typeof k?.keys === "string" ? k.keys.trim() : "";
-    if (!chord || /\s/.test(chord) || chord === "escape" || chord === "backspace" || seen.has(chord)) continue;
+    const raw = typeof k?.keys === "string" ? k.keys.trim() : "";
+    if (!raw) continue;
+    const chord = /\s/.test(raw) ? raw.split(/\s+/)[0] : raw;
+    if (!chord || chord === "escape" || chord === "backspace" || seen.has(chord)) continue;
     seen.add(chord);
     out.push({ keystroke: chord, action: captureAction(chord), context });
   }

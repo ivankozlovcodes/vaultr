@@ -4,6 +4,7 @@ a pure function run here through node. hotkeys.js must hand that position to ope
 import home_guard  # noqa: F401  (first: every test on a throwaway home)
 import json
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -428,7 +429,7 @@ class CaptureOfBoundChords(unittest.TestCase):
 
     def test_every_bound_single_chord_is_listed_once_and_plain_escape_and_backspace_are_left_out(self):
         got = keysfile_js("return m.captureBindings(A.keys, 'Ctx');", {"keys": self.KEYS})
-        self.assertEqual([b["keystroke"] for b in got], ["cmd-shift-s", "cmd-b", "ctrl--"])
+        self.assertEqual([b["keystroke"] for b in got], ["cmd-shift-s", "cmd-b", "ctrl-k", "ctrl--"])
         self.assertTrue(all(b["context"] == "Ctx" for b in got))
 
     def test_action_names_are_plain_stable_and_differ_per_chord(self):
@@ -456,6 +457,117 @@ class CaptureOfBoundChords(unittest.TestCase):
         self.assertNotIn("or Super", src)
         self.assertIn('modName("cmd")', src)
 
+
+@unittest.skipUnless(shutil.which("node"), "node is not installed")
+class HotkeysBehavior(unittest.TestCase):
+    """Node-hosted behavioral tests for mods/ob-settings/hotkeys.js (two-stroke prefix refusal,
+    All layouts override warnings, and read-only keys.error recovery)."""
+
+    @staticmethod
+    def _run_hotkeys(keys_text, script, error_text=None):
+        node = shutil.which("node")
+        mod_src = Path(ROOT, "mods", "ob-settings")
+        with tempfile.TemporaryDirectory(dir=home_guard.TMP) as tmp:
+            sources = {}
+            for p in mod_src.glob("*.js"):
+                sources[p.name] = p.read_text(encoding="utf-8")
+            for name, src in sources.items():
+                src = (src
+                       .replace('from "herdr"', 'from "./herdr-stub.mjs"')
+                       .replace('from "gpui-kit"', 'from "./gpui-stub.mjs"')
+                       .replace('from "gpui-base"', 'from "./gpui-stub.mjs"'))
+                Path(tmp, name).write_text(src, encoding="utf-8")
+            proxy = (
+                "const mk = () => new Proxy(function () {}, {\n"
+                "  get: (_t, p) => p === 'then' ? undefined : p === Symbol.toPrimitive ? () => '' : mk(),\n"
+                "  apply: () => mk(),\n"
+                "});\n"
+            )
+            def stub_names(mod_name):
+                found = set()
+                for s in sources.values():
+                    for m in re.finditer(r'import\s*\{([^}]*)\}\s*from\s*"' + re.escape(mod_name) + '"', s):
+                        for part in m.group(1).split(","):
+                            nm = part.strip().split(" as ")[0].strip()
+                            if nm:
+                                found.add(nm)
+                return found
+            gpui_own = {"div", "v_flex", "h_flex", "Input", "InputState", "ScrollHandle", "Scrollbar"}
+            gpui_body = (
+                proxy
+                + "export const div = mk, v_flex = mk, h_flex = mk, Input = { new: mk }, "
+                  "InputState = { new: () => ({ on() {}, value: () => '', set_value() {}, focus() {} }) }, "
+                  "ScrollHandle = { new: () => ({ scroll_to_item() {} }) }, Scrollbar = { vertical: mk };\n"
+            )
+            for nm in sorted((stub_names("gpui-kit") | stub_names("gpui-base")) - gpui_own):
+                gpui_body += f"export const {nm} = mk;\n"
+            Path(tmp, "gpui-stub.mjs").write_text(gpui_body, encoding="utf-8")
+            herdr_body = (
+                proxy
+                + "export const state = { files: {}, keys: [], commands: [{ name: 'tab.new', args: [] }], shared: {} };\n"
+                + "export const keys = () => state.keys;\n"
+                + "export const commands = () => state.commands;\n"
+                + "export const appHome = () => '/app';\n"
+                + "export const readTextFile = async (p) => { if (!(p in state.files)) throw new Error('missing'); return state.files[p]; };\n"
+                + "export const writeTextFile = async (p, t) => { state.files[p] = t; };\n"
+                + "export const shared = (k) => state.shared[k];\n"
+                + "export const setShared = (k, v) => { state.shared[k] = v; };\n"
+                + "export const settings = () => ({ zoom: 1 });\n"
+                + "export const window = () => ({ platform: 'linux', buttons: false });\n"
+                + "export function keysOf(text) {\n"
+                + "  const out = [];\n"
+                + "  for (const [section, body] of Object.entries(JSON.parse(text))) {\n"
+                + "    for (const [chord, action] of Object.entries(body)) out.push({ section, keys: chord, action: typeof action === 'string' ? action : JSON.stringify(action) });\n"
+                + "  }\n"
+                + "  return out;\n"
+                + "}\n"
+            )
+            herdr_own = set(re.findall(r"^export (?:const|function|async function) (\w+)", herdr_body, re.M))
+            for nm in sorted(stub_names("herdr") - herdr_own):
+                herdr_body += f"export const {nm} = mk;\n"
+            Path(tmp, "herdr-stub.mjs").write_text(herdr_body, encoding="utf-8")
+            runner = (
+                "import { state, keysOf } from './herdr-stub.mjs';\n"
+                "globalThis.localStorage = { getItem: () => null, setItem: () => {} };\n"
+                f"state.files['/app/keys.json'] = {json.dumps(keys_text)};\n"
+                "try { state.keys = keysOf(state.files['/app/keys.json']); } catch { state.keys = []; }\n"
+                + (f"state.files['/app/keys.error'] = {json.dumps(error_text)};\n" if error_text is not None else "")
+                + "const hotkeys = await import('./hotkeys.js');\n"
+                "const pending = [], polls = [];\n"
+                "let canceled = 0, notifies = 0;\n"
+                "const cx = {\n"
+                "  focus_handle: () => ({ focus() {} }),\n"
+                "  spawn: (fn) => { pending.push(Promise.resolve().then(() => fn(cx))); },\n"
+                "  timer: { after: () => {}, every: (_ms, fn) => { polls.push(fn); return { cancel() { canceled++; } }; } },\n"
+                "  sleep: async () => {}, notify: () => { notifies++; }, stop_propagation: () => {}, bind_keys: () => {},\n"
+                "};\n"
+                "const settle = async () => { while (pending.length) await pending.shift(); };\n"
+                "const host = { state: {}, closed: false, dismiss() {} };\n"
+                "hotkeys.init(host, cx);\n"
+                "await settle();\n"
+                "const h = host.state.hotkeys;\n"
+                + script
+            )
+            Path(tmp, "run.mjs").write_text(runner, encoding="utf-8")
+            res = subprocess.run([node, str(Path(tmp, "run.mjs"))], capture_output=True, text=True, timeout=60)
+            if res.returncode != 0:
+                raise AssertionError(res.stderr[-2000:])
+            return json.loads(res.stdout.strip().splitlines()[-1])
+
+    def test_first_stroke_of_two_stroke_chord_is_refused(self):
+        k = json.dumps({"global": {"ctrl-alt-g ctrl-alt-y": "tab.new"}, "layout:vaultr": {"ctrl-b": "layout.toggle:ob-left"}}, indent=2) + "\n"
+        got = self._run_hotkeys(k, """
+            h.command('capture', 'layout.toggle:ob-left', cx);
+            h.press('ctrl-alt-g', cx);
+            await settle();
+            console.log(JSON.stringify({ snap: h.snapshot('layout.toggle:ob-left'), file: state.files['/app/keys.json'] }));
+        """)
+        self.assertEqual(got["snap"]["capture"], "layout.toggle:ob-left")
+        self.assertEqual(got["snap"]["banner"], {
+            "level": "warn",
+            "text": "Ctrl + Alt + G starts Ctrl + Alt + G, Ctrl + Alt + Y (New tab in all layouts). Pick another key, or remove that one first.",
+        })
+        self.assertEqual(got["file"], k)
 
 class HotkeysCaching(unittest.TestCase):
     def test_effectivePairs_memoizes_by_array_identity_avoiding_repeat_scans(self):

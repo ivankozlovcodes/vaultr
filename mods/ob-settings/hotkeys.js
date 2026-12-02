@@ -313,6 +313,25 @@ class Hotkeys {
     else if (this.capture) this.endCapture();
   }
 
+  // If `form` is the first stroke of an existing multi-stroke chord, return { section, chord, action }.
+  prefixConflict(form) {
+    const target = canon(form);
+    const secs = this.sections();
+    const order = [this.scope, ...chainOf(this.scope), ...Object.keys(secs)];
+    const seen = new Set();
+    for (const sec of order) {
+      if (seen.has(sec) || !secs[sec]) continue;
+      seen.add(sec);
+      for (const p of effectiveOf(secs[sec])) {
+        const strokes = String(p.key ?? "").trim().split(/\s+/).filter(Boolean);
+        if (strokes.length > 1 && canon(strokes[0]) === target) {
+          return { section: sec, chord: p.key, action: p.action };
+        }
+      }
+    }
+    return null;
+  }
+
   // A key press while capturing (on_key_down and the key:/capture: commands both land here).
   press(chord, cx) {
     const action = this.capture;
@@ -334,6 +353,11 @@ class Hotkeys {
         this.banner = { level: "warn", text: `${label(form)} alone would stop typing it in terminals. Hold ${modName("ctrl")}, ${modName("alt")} or ${modName("cmd")} with it.` };
         return;
       }
+    }
+    const hit = this.prefixConflict(form);
+    if (hit) {
+      this.banner = { level: "warn", text: `${label(form)} starts ${label(hit.chord)} (${this.titleOf(hit.action, registry())} ${scopeWhere(hit.section)}). Pick another key, or remove that one first.` };
+      return;
     }
     this.endCapture();
     this.bind(action, form, false, cx);
