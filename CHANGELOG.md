@@ -1,5 +1,72 @@
 # Changelog
 
+## 0.2.0
+
+### Added
+
+- **Vaultr logo and Appearance tab (`kit/icons/vaultr.svg`, `mods/ob-status`, `mods/ob-settings/appearance.js`, `README.md`)**:
+  The status bar shows the Vaultr logo; Settings has an **Appearance** tab
+  with **Show Vaultr logo** (on by default, stored in shared `ob.settings`).
+  The README carries the logo for light and dark themes.
+- **Turn off an inherited key (`mods/ob-settings/hotkeys.js`, `keysfile.js`)**:
+  In Hotkeys, the x on a dim key (one that another section gives the command)
+  writes a line in the scope being edited that hands the key to the program,
+  and **Turn on** takes it back.
+- **Quick switcher (`mods/ob-switcher`)**: fzf-style fuzzy search, a
+  sessions-focused default mode, and a hand-off to full search.
+- **Side panels (`mods/ob-strip`)**: drag a panel within a strip or to another
+  strip; close and reopen single panels.
+- **Sessions (`mods/ob-sessions`)**: copy-path command with a hotkey, hover
+  action and key hints in the menu.
+- **Drag to a terminal**: space and pane rows (Sessions), folder and file rows
+  (Properties) and note and folder rows (Notes) can be dragged as paths; the
+  Vault and Feedback tabs accept a dropped folder.
+- **Test tiers (`test/run.py`, `docs/develop.md`)**: `python3 test/run.py`
+  runs the unit test files that cover what changed (`quick`), every unit test
+  file in parallel (`unit`), or the end-to-end tiers on a real window
+  (`e2e-quick`, `e2e`, `full`).
+- **End-to-end tests (`test/e2e/`)**: a harness that drives an isolated app
+  through a driver command (`VAULTR_E2E_DRIVER`), the Hotkeys scenario matrix
+  (`test/e2e/MATRIX.md`), agent naming checks, and a seeded exploratory runner.
+  They ran on Linux; no end-to-end tier has run on macOS.
+
+### Changed
+
+- **`kit/sync.sh`** starts about eight times fewer processes and writes
+  nothing when the copies are current; `install.sh` runs it on every install.
+- **One naming rule for tabs and panes** across Sessions, Agents, Outline,
+  Graph and the quick switcher (`kit/names.js`). An agent is named from its
+  session; its terminal title counts only as a last resort.
+- **Shared helpers**: one `splitCmd` and one pair of storage helpers in the
+  kit, machine picking in `kit/machines.js`, and one module for what the Vault
+  and Feedback tabs share. A stored `null` in a panel's own view state now
+  reads as the default.
+
+### Fixed
+
+- **Hotkeys capture (`mods/ob-settings`)**: a chord that already runs a
+  command is taken by the waiting row instead of running, also after
+  `keys.json` reloads; the first stroke of an existing two-stroke chord is
+  refused with the reason; opening a side panel does not steal the capture,
+  and clicking Filter ends it.
+- **Hotkeys (`mods/ob-settings`)**: All layouts warns when the Vaultr layout
+  overrides a key; editing turns back on by itself once a broken `keys.json`
+  is fixed.
+- **Quick switcher (`mods/ob-switcher`)**: an agent's raw terminal title is
+  kept out of the search context; a shell tab is found by its folder when the
+  shell sets no terminal title.
+- **Status roll-up (`kit/kit.js`)**: live child terminals and provider
+  sub-agents count toward a tab's, space's and graph node's status.
+- **Outline (`mods/ob-outline`)**: Move to main window across machines; no
+  duplicate parents under Unattached; parents found through `forked_from`.
+- **Graph (`mods/ob-graph`)**: the narrow toolbar wraps.
+- **Feed (`mods/ob-feed`)**: the scanner slot is released after a scan error.
+
+### Removed
+
+- Unused code: `statusColor` in the kit, three scanner helpers, two
+  unimported `sub.js` files, and unused imports across the mods.
+
 ## 0.1.1
 
 ### Fixed
