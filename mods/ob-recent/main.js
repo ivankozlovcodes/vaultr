@@ -11,7 +11,7 @@ import { v_flex, h_flex, ScrollHandle, Scrollbar } from "gpui-base";
 import { spaces, panes, agents, focused, run, theme, shared, props, nextCommand, settings, notify } from "herdr";
 import {
   S, alpha, icon, programIcon, iconButton, sectionHeader, emptyState, statusMark, takeFocus, ago, mainAgents, placedTerminals,
-  splitCmd, lsGet, lsSet,
+  splitCmd, lsGet, lsSet, locateCommand,
 } from "./kit.js";
 import { agentChanges, newVisits, keepNewest } from "./events.js";
 import { visitRecord, agentRecord, liveOf, rowText, clickPlan } from "./rows.js";
@@ -44,7 +44,22 @@ export default class Recent extends View {
     });
   }
 
+  snapshot() {
+    return {
+      cursor: this.cursor,
+      total: this.events.length,
+      items: (this.items ?? []).slice(0, 40).map((it) => ({
+        kind: it.kind ?? null,
+        space: it.space ?? null,
+        tab: it.tab ?? null,
+        label: it.label ?? it.title ?? null,
+        live: Boolean(it.live),
+      })),
+    };
+  }
+
   command(c) {
+    if (locateCommand(c)) return;
     const [verb, arg] = splitCmd(c);
     switch (verb) {
       case "focus": this.handle.focus(); this.kbd = true; if (this.cursor < 0 && this.items.length) this.cursor = 0; break;
@@ -52,6 +67,7 @@ export default class Recent extends View {
       case "clear": this.events = []; this.clearedAt = Date.now(); lsSet("events", []); lsSet("clearedAt", this.clearedAt); this.cursor = -1; break;
       case "next": this.step(1); break;
       case "prev": this.step(-1); break;
+      case "state": console.log(`ob-recent: state ${JSON.stringify(this.snapshot())}`); break;
       default: console.log(`ob-recent: unknown command ${c}`);
     }
   }

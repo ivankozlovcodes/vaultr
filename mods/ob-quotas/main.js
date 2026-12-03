@@ -15,7 +15,7 @@ import {
 import {
   S, tc, alpha, icon, iconButton, badge, sectionHeader, emptyState, provider, machineLabel,
   machineOf, ago, takeFocus, isShown, followTarget, lsGet, lsSet,
-  splitCmd,
+  splitCmd, mark, locateCommand,
 } from "./kit.js";
 import { normMachineMode } from "./machines.js";
 import { mergeMachineQuotas, formatWindow, matchSessionPool } from "./quotas.js";
@@ -214,7 +214,48 @@ export default class Quotas extends View {
     if (this.shouldFetch(targetMachine, Date.now())) this.fetch(targetMachine, cx, false);
   }
 
+  snapshot() {
+    const { targetMachine: m, session } = this.resolveTarget();
+    const k = mkey(m);
+    const now = Date.now();
+    const entry = this.cache()[k] ?? null;
+    const pool = matchSessionPool(entry?.items ?? [], session, now);
+    return {
+      machineMode: this.machineMode,
+      targetMachine: m ?? null,
+      reading: this.busy.has(k),
+      error: entry?.error ?? null,
+      session: session ? { provider: session.provider ?? null, app: session.app ?? null, model: session.model ?? null } : null,
+      highlight: pool.highlight ? {
+        provider: providerIdOf(pool.highlight.provider),
+        providerName: pool.highlight.provider?.name ?? null,
+        window: windowLabelOf(pool.highlight.window),
+        modelLabel: pool.highlight.modelLabel ?? null,
+        pctLeft: formatWindow(pool.highlight.window, now).pctLeft,
+      } : null,
+      providers: pool.orderedProviders.map((p) => {
+        const pid = providerIdOf(p);
+        const windows = Array.isArray(p.windows) ? p.windows : [];
+        return {
+          id: pid,
+          name: p.name ?? pid,
+          plan: p.plan ?? null,
+          state: p.state ?? "unknown",
+          folded: this.folded.has(pid),
+          failed: p.failed ?? null,
+          windows: windows.map((w, idx) => {
+            const wLabel = windowLabelOf(w);
+            const wKey = `${pid}:${w.id ?? (wLabel || idx)}`;
+            const fmt = formatWindow(w, now);
+            return { id: w.id ?? null, label: wLabel, pctLeft: fmt.pctLeft, level: fmt.level, active: pool.activeWindowKeys.has(wKey) };
+          }),
+        };
+      }),
+    };
+  }
+
   command(c, cx) {
+    if (locateCommand(c)) return;
     const [verb, arg] = splitCmd(c);
     if (verb === "refresh") {
       if (!arg) this.fetch(this.resolveTarget().targetMachine, cx, true);
@@ -227,6 +268,8 @@ export default class Quotas extends View {
       lsSet("folded", [...this.folded]);
     } else if (verb === "focus") {
       this.handle.focus();
+    } else if (verb === "state") {
+      console.log(`ob-quotas: state ${JSON.stringify(this.snapshot())}`);
     }
   }
 
@@ -252,7 +295,7 @@ export default class Quotas extends View {
   machineBar(t, remoteMachines) {
     const pill = (id, label, mode, tip) => {
       const on = this.machineMode === mode;
-      return h_flex().id(`qm-${id}`).h(22).px(8).flex_none().items_center().rounded(S.radius).cursor_pointer()
+      return mark(h_flex().id(`qm-${id}`), `qm-${id}`).h(22).px(8).flex_none().items_center().rounded(S.radius).cursor_pointer()
         .text_size(S.textXs).font_medium()
         .text_color(on ? t.foreground : t.dim)
         .when(on, (e) => e.bg(t.selected))
@@ -271,7 +314,7 @@ export default class Quotas extends View {
     const fmt = formatWindow(highlight.window, now);
     const barColor = barColorFor(t, fmt.level, true);
     const modelLabel = String(highlight.modelLabel || highlight.provider.name).replace(/-\d{8}$/, "");
-    return v_flex().id("q-active").flex_none().mx(S.pad).my(4).p(9).gap(6).rounded(S.radiusLg)
+    return mark(v_flex().id("q-active"), "q-active").flex_none().mx(S.pad).my(4).p(9).gap(6).rounded(S.radiusLg)
       .bg(t.background).border_1().border_color(alpha(t.accent, 0.5))
       .child(h_flex().gap(6).items_center()
         .child(badge(modelLabel, "accent"))
@@ -313,7 +356,7 @@ export default class Quotas extends View {
         const fmt = formatWindow(w, now);
         const barColor = barColorFor(t, fmt.level, isActive);
         const pctColor = fmt.level === "ok" ? (isActive ? t.accent : t.foreground) : barColor;
-        rows.push(v_flex().id(`qw-${pid}-${idx}`).flex_none().px(S.pad + 2).py(5).gap(4).mx(4).rounded(S.radius)
+        rows.push(mark(v_flex().id(`qw-${pid}-${idx}`), `qw-${pid}-${idx}`).flex_none().px(S.pad + 2).py(5).gap(4).mx(4).rounded(S.radius)
           .when(isActive, (e) => e.bg(alpha(t.accent, 0.08)))
           .child(h_flex().gap(6).items_center()
             .child(div().min_w(0).flex_shrink(1).truncate().text_size(S.textSm).font_medium()

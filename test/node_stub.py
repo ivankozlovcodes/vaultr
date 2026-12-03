@@ -19,6 +19,8 @@ KIT_HELPERS_JS = (
     "  const i = s.indexOf(\":\");\n"
     "  return i < 0 ? [s, \"\"] : [s.slice(0, i), s.slice(i + 1)];\n"
     "}\n"
+    "export function mark(el) { return el; }\n"
+    "export function locateCommand() { return false; }\n"
 )
 
 NODE = shutil.which("node")

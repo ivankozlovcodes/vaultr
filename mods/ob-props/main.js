@@ -16,7 +16,7 @@ import {
   S, tc, alpha, icon, iconButton, badge, statusMark, normStatus, sectionHeader, emptyState, programIcon, feed,
   provider, machineLabel, machineOf, ago, dur, tilde, takeFocus, isShown, openView,
   feedLine, parentAddrOf, tabLabel,
-  splitCmd, lsGet, lsSet,
+  splitCmd, lsGet, lsSet, locateCommand,
 } from "./kit.js";
 import { summarize, usageLines, subagentsLine } from "./usage.js";
 import { MONO, sessionOf, inspected, inspect, revealTerminal, allSubagents, hcChildren, openViewer, copied } from "./obc.js";
@@ -114,7 +114,23 @@ export default class Props extends View {
     return v == null || v === "" ? null : String(v);
   }
 
+  snapshot() {
+    const addr = this.target();
+    const s = sessionOf(addr);
+    return {
+      address: addr ?? null,
+      pinned: Boolean(inspected().pinned),
+      label: s?.label ?? null,
+      status: s?.status ?? null,
+      machine: s?.machine ?? null,
+      folded: [...this.folded],
+      hasExtra: Boolean(addr && this.extra[addr]),
+      hasUsage: Boolean(addr && this.usage[addr]),
+    };
+  }
+
   command(c, cx) {
+    if (locateCommand(c)) return;
     const [verb, arg] = splitCmd(c);
     if (verb === "inspect") inspect(arg || null);
     else if (verb === "unpin") inspect(null);
@@ -124,6 +140,7 @@ export default class Props extends View {
     else if (verb === "fold") { this.folded.has(arg) ? this.folded.delete(arg) : this.folded.add(arg); lsSet("folded", [...this.folded]); }
     else if (verb === "refresh") { const a = this.target(); if (a) { this.fetch(a, cx); this.fetchUsage(a, cx); } run("ob-feed.refresh"); }
     else if (verb === "focus") this.handle.focus();
+    else if (verb === "state") console.log(`ob-props: state ${JSON.stringify(this.snapshot())}`);
   }
 
   openTranscript() {

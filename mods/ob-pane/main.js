@@ -20,6 +20,7 @@ import {
   S, tc, alpha, icon, iconButton, statusMark, needsYou, paneLabelOf, tabLabel, machineLabel, programIcon, openMenu,
   subagentsOf, isBookmarked, toggleBookmark, bindingFor, chordLabel, tilde, stop,
   normHidden, isTabHidden, NODE, findNode, paneLightsLeftPad, isChildTerminalOf, provider, ago, copyText,
+  locateCommand,
 } from "./kit.js";
 import { follow, DELAY } from "./follow.js"; // focus-to-hover
 import { isChildTerminal, detachItem, DETACH_ICON, DETACH_TIP } from "./detach.js";
@@ -71,11 +72,27 @@ export default class PaneHeader extends View {
   }
 
   command(c) {
+    if (locateCommand(c)) return;
     const i = c.indexOf(":");
     const verb = i < 0 ? c : c.slice(0, i);
     const arg = i < 0 ? "" : c.slice(i + 1);
     const j = arg.indexOf("@");
     const paneId = j < 0 ? arg : arg.slice(0, j);
+    if (verb === "state") {
+      if (paneId && paneId !== props()?.pane) return;
+      const x = this.ctx();
+      if (!x) return;
+      const tName = x.tab ? tabLabel(x.tab, x.ps) : "";
+      console.log(`ob-pane: state ${JSON.stringify({
+        pane: x.p.pane,
+        terminal: x.addr,
+        space: x.space?.name ?? null,
+        tab: tName,
+        label: paneLabelOf(x.p, tName),
+        status: x.p.status ?? null,
+      })}`);
+      return;
+    }
     if (paneId !== props()?.pane) return; // another pane's header
     const x = this.ctx();
     if (!x) return;

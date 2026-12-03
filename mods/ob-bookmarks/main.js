@@ -14,7 +14,7 @@ import {
   sectionHeader, takeFocus, bookmarks, toggleBookmark, tabLabel, paneName, current, provider, bindingFor, chordLabel,
   openView, machineOf, ago,
   attentionStatus, paneAttention, tabAttention, spaceAttention, getDismissed, terminalsByAddress,
-  splitCmd, lsGet, lsSet,
+  splitCmd, lsGet, lsSet, locateCommand,
 } from "./kit.js";
 
 const KINDS = [["space", "Spaces"], ["tab", "Tabs"], ["terminal", "Sessions"], ["run", "Runs"]];
@@ -41,7 +41,17 @@ export default class Bookmarks extends View {
   list() { return Array.isArray(bookmarks()) ? bookmarks().filter((b) => b && b.kind && b.id) : []; }
   write(list) { setShared("ob.bookmarks", list); }
 
+  snapshot() {
+    const items = this.list();
+    return {
+      cursor: this.cursor,
+      folded: [...this.folded],
+      items: items.map((b, i) => ({ index: i, kind: b.kind, id: b.id, label: b.label ?? null, machine: b.machine ?? null })),
+    };
+  }
+
   command(c) {
+    if (locateCommand(c)) return;
     const [verb, arg] = splitCmd(c);
     const i = arg === "" ? this.cursor : Number(arg);
     const list = this.list();
@@ -55,6 +65,7 @@ export default class Bookmarks extends View {
       case "add": this.add(arg); break;
       case "next": this.step(1); break;
       case "prev": this.step(-1); break;
+      case "state": console.log(`ob-bookmarks: state ${JSON.stringify(this.snapshot())}`); break;
       default: console.log(`ob-bookmarks: unknown command ${c}`);
     }
   }

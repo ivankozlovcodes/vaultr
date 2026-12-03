@@ -235,6 +235,13 @@ class MainJsWiring(unittest.TestCase):
             self.assertNotIn("feed(", src)
             self.assertNotIn("ob.subagents", src)
 
+    def test_state_and_locate_hooks_wired_in_main(self):
+        src = _read_text(MAIN_JS)
+        self.assertIn("locateCommand(c)", src)
+        self.assertIn('verb === "state"', src)
+        self.assertIn("ob-quotas: state", src)
+        self.assertIn('mark(v_flex().id("q-active"), "q-active")', src)
+
 
 if __name__ == "__main__":
     unittest.main()

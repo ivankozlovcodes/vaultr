@@ -16,7 +16,7 @@ import { spaces, panes, terminals, focused, run, hc, theme, props, nextCommand, 
 import {
   S, alpha, icon, programIcon, iconButton, badge, treeRow, emptyState, inputFrame, openMenu, statusMark,
   takeFocus, tabLabel, paneLabelOf, machineOf, machineLabel, current, provider, matchQuery,
-  splitCmd, lsGet, lsSet,
+  splitCmd, lsGet, lsSet, locateCommand,
 } from "./kit.js";
 import { txStatus, latestOnly } from "./transcripts.js";
 
@@ -80,7 +80,20 @@ export default class Search extends View {
     });
   }
 
+  snapshot() {
+    return {
+      query: this.q,
+      opts: { ...this.opts },
+      cursor: this.cursor,
+      error: this.error ?? null,
+      groups: (this.results ?? []).map((g) => ({ addr: g.addr ?? null, title: g.title ?? null, matches: g.matches?.length ?? 0 })),
+      txStatus: this.tx?.status ?? "idle",
+      txGroups: this.tx?.groups?.length ?? 0,
+    };
+  }
+
   command(c, cx) {
+    if (locateCommand(c)) return;
     const [verb, arg] = splitCmd(c);
     switch (verb) {
       case "focus": this.input.focus(); break;
@@ -93,6 +106,7 @@ export default class Search extends View {
       case "case": this.opts.case = onOff(arg, this.opts.case); this.saveOpts(); this.search(cx, false, true); break;
       case "regex": this.opts.regex = onOff(arg, this.opts.regex); this.saveOpts(); this.search(cx, false, true); break;
       case "clear-recent": this.recent = []; lsSet("recent", []); break;
+      case "state": console.log(`ob-search: state ${JSON.stringify(this.snapshot())}`); break;
       default: console.log(`ob-search: unknown command ${c}`);
     }
   }

@@ -12,7 +12,7 @@ import {
   mainAgents, placedTerminals, machineOf, machineLabel, ago, feed,
   terminalsByAddress, agentAttention, attentionCounts, getDismissed,
   normHidden, isMachineHidden, isSpaceHidden, isTabHidden, getHidden,
-  isLogoShown,
+  isLogoShown, locateCommand,
 } from "./kit.js";
 
 const ORDER = ["blocked", "working", "done", "idle"];
@@ -39,11 +39,44 @@ export default class Status extends View {
     return c.cwd || (c.space ? place(c.space, panes()) : "");
   }
 
+  snapshot() {
+    const ps = panes();
+    const tmap = terminalsByAddress(terminals());
+    const dis = getDismissed();
+    const h = normHidden(shared("ob.hidden") ?? getHidden());
+    const spList = spaces();
+    const spMap = new Map(spList.map((s) => [s.id, s]));
+    const tbMap = new Map(spList.flatMap((s) => (s.tabs ?? []).map((tb) => [tb.id, { tab: tb, space: s }])));
+    const visibleStatuses = mainAgents(agents(), placedTerminals(ps))
+      .map((a) => ({ a, att: agentAttention(a, tmap, dis) }))
+      .filter(({ a, att }) => {
+        if (normStatus(att) === "blocked") return true;
+        const tabId = a.tab ?? ps.find((p) => p.pane === a.pane || (p.terminal && p.terminal === a.address))?.tab;
+        const match = tabId ? tbMap.get(tabId) : null;
+        const sp = match?.space ?? (a.space ? spMap.get(a.space) : null);
+        const tb = match?.tab;
+        const m = sp ? sp.machine : (a.machine ?? machineOf(a.address));
+        if (isMachineHidden(h, m)) return false;
+        if (isSpaceHidden(h, sp)) return false;
+        if (isTabHidden(h, tb, sp)) return false;
+        return true;
+      })
+      .map(({ att }) => att);
+    return {
+      zoomPct: Math.round((settings().zoom ?? 1) * 100),
+      counts: attentionCounts(visibleStatuses),
+      logoShown: Boolean(isLogoShown(shared("ob.settings"))),
+      feedError: feed()?.scriptError ?? null,
+    };
+  }
+
   command(c, cx) {
+    if (locateCommand(c)) return;
     if (c === "refresh") return; // the loop re-renders
     if (c === "copy-cwd") this.copyCwd(cx);
     else if (c === "agents") run("ob-tabs.open:ob-agents");
     else if (c === "zoom-reset") run("app.zoom_reset");
+    else if (c === "state") console.log(`ob-status: state ${JSON.stringify(this.snapshot())}`);
   }
 
   copyCwd(cx) {
