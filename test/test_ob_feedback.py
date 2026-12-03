@@ -423,13 +423,65 @@ class FeedbackBundleUnitTests(unittest.TestCase):
             "pane": "pn1",
         })
         self.assertTrue(md.startswith("---\n"))
+        self.assertIn('status: "New"', md)
         self.assertIn('screenshot: "screenshot.png"', md)
         self.assertIn('- "screenshot.png"', md)
         self.assertIn("# Feedback\n\nLine 1\nLine 2", md)
 
         md_no_shot = run_bundle("return B.buildFeedbackMarkdown({ hasScreenshot: false, message: 'No shot' });")
+        self.assertIn('status: "New"', md_no_shot)
         self.assertIn("screenshot: null", md_no_shot)
         self.assertNotIn("screenshot.png", md_no_shot)
+
+    def test_sanitize_quotas_strips_account_emails_and_keeps_replay_fields(self):
+        raw = {
+            "local": {
+                "at": 1700000000000,
+                "error": "failed for user@example.invalid",
+                "items": [
+                    {
+                        "id": "prov-a",
+                        "name": "Provider A",
+                        "plan": "pro",
+                        "state": "ok",
+                        "account": "secret@example.invalid",
+                        "token": "Bearer SECRET",
+                        "match": {"apps": ["prov-a"], "models": ["flash"]},
+                        "windows": [
+                            {
+                                "id": "w1",
+                                "label": "5h window",
+                                "remainingPct": 42,
+                                "usedPct": 58,
+                                "resetAt": 1700003600000,
+                                "models": ["flash", "pro"],
+                                "secretField": "nope",
+                            }
+                        ],
+                    }
+                ],
+            },
+            "email": "ignored@example.invalid",
+        }
+        got = run_bundle("return B.sanitizeQuotas(A);", raw)
+        self.assertEqual(list(got.keys()), ["local"])
+        self.assertEqual(got["local"]["error"], "failed for <redacted-email>")
+        item = got["local"]["items"][0]
+        self.assertNotIn("account", item)
+        self.assertNotIn("token", item)
+        self.assertEqual(item["id"], "prov-a")
+        self.assertEqual(item["match"], {"apps": ["prov-a"], "models": ["flash"]})
+        self.assertEqual(item["windows"][0], {
+            "id": "w1",
+            "label": "5h window",
+            "usedPct": 58,
+            "remainingPct": 42,
+            "resetAt": 1700003600000,
+            "models": ["flash", "pro"],
+        })
+        dump = run_bundle("return B.buildUiTreeDump({ panelPayloads: { quotas: A } });", raw)
+        self.assertNotIn("secret@example.invalid", json.dumps(dump))
+        self.assertEqual(dump["panelPayloads"]["quotas"]["local"]["items"][0]["id"], "prov-a")
 
 
 @unittest.skipUnless(NODE, "node is not installed")

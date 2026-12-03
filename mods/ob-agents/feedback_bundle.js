@@ -240,6 +240,91 @@ export function sanitizeSharedState(rawShared, counts = null) {
   return out;
 }
 
+const EMAIL_RE = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g;
+
+function scrubText(v, maxLen = 200) {
+  if (v === undefined || v === null) return null;
+  return String(v).replace(EMAIL_RE, "<redacted-email>").slice(0, maxLen);
+}
+
+function numOrNull(v) {
+  if (v === undefined || v === null || v === "") return null;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : null;
+}
+
+function strArray(arr) {
+  if (!Array.isArray(arr)) return [];
+  return arr.map((x) => scrubText(x, 80)).filter(Boolean);
+}
+
+// Sanitizes shared("ob.quotas") for deterministic panel replay while stripping
+// account emails and any freeform secret-bearing fields.
+export function sanitizeQuotas(rawQuotas) {
+  if (!rawQuotas || typeof rawQuotas !== "object" || Array.isArray(rawQuotas)) return null;
+  const out = {};
+  for (const [machineKey, entry] of Object.entries(rawQuotas)) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+    const rawItems = Array.isArray(entry.items) ? entry.items : [];
+    const items = rawItems
+      .filter((p) => p && typeof p === "object")
+      .map((p) => {
+        const item = {
+          id: scrubText(p.id ?? p.provider, 64),
+          name: scrubText(p.name ?? p.id ?? p.provider, 80),
+          state: scrubText(p.state ?? "unknown", 32),
+        };
+        if (p.plan != null) item.plan = scrubText(p.plan, 64);
+        if (p.failed != null) item.failed = scrubText(p.failed, 200);
+        if (p.why != null) item.why = scrubText(p.why, 200);
+        if (p.error != null) item.error = scrubText(p.error, 200);
+        if (p.match && typeof p.match === "object" && !Array.isArray(p.match)) {
+          const match = {};
+          for (const mk of ["apps", "bins", "pkgTokens", "models"]) {
+            const vals = strArray(p.match[mk]);
+            if (vals.length) match[mk] = vals;
+          }
+          if (Object.keys(match).length) item.match = match;
+        }
+        if (Array.isArray(p.windows)) {
+          item.windows = p.windows
+            .filter((w) => w && typeof w === "object")
+            .map((w) => {
+              const win = {};
+              if (w.id != null) win.id = scrubText(w.id, 64);
+              if (w.label != null) win.label = scrubText(w.label, 80);
+              if (w.name != null) win.name = scrubText(w.name, 80);
+              const usedPct = numOrNull(w.usedPct ?? w.used);
+              if (usedPct !== null) win.usedPct = usedPct;
+              const remainingPct = numOrNull(w.remainingPct ?? w.remaining);
+              if (remainingPct !== null) win.remainingPct = remainingPct;
+              const resetAt = numOrNull(w.resetAt ?? w.resets_at);
+              if (resetAt !== null) win.resetAt = resetAt;
+              if (w.resets != null) win.resets = scrubText(w.resets, 80);
+              const models = strArray(w.models);
+              if (models.length) win.models = models;
+              return win;
+            });
+        }
+        return item;
+      });
+    out[String(machineKey)] = {
+      at: numOrNull(entry.at),
+      items,
+      error: entry.error != null ? scrubText(entry.error, 200) : null,
+    };
+  }
+  return Object.keys(out).length ? out : null;
+}
+
+export function sanitizePanelPayloads(rawPayloads) {
+  if (!rawPayloads || typeof rawPayloads !== "object" || Array.isArray(rawPayloads)) return {};
+  const out = {};
+  const quotas = sanitizeQuotas(rawPayloads.quotas);
+  if (quotas) out.quotas = quotas;
+  return out;
+}
+
 export function sanitizeTerminals(list) {
   if (!Array.isArray(list)) return [];
   return list
@@ -285,6 +370,7 @@ export function buildUiTreeDump(capture) {
     machines: Array.isArray(c.machines) ? deepClone(c.machines) : [],
     appWorld: deepClone(c.appWorld ?? null),
     sharedState: sanitizeSharedState(c.sharedState ?? {}, c.providerCounts),
+    panelPayloads: sanitizePanelPayloads(c.panelPayloads),
   };
 }
 
@@ -358,6 +444,7 @@ export function buildFeedbackMarkdown(opts) {
   const msg = String(o.message ?? "").trim();
   const lines = [
     "---",
+    `status: ${val(o.status ?? "New")}`,
     `created: ${val(o.created ?? new Date().toISOString())}`,
     `platform: ${val(o.platform ?? "linux")}`,
     `herdr_app: ${val(o.herdrApp)}`,
@@ -407,6 +494,9 @@ export async function runFeedbackCapture(deps) {
     subagents: safeLen(() => deps.provider?.subagents?.()),
   };
   const sharedState = sanitizeSharedState(sharedRaw, providerCounts);
+  const panelPayloads = sanitizePanelPayloads({
+    quotas: safeCall(() => deps.shared("ob.quotas"), undefined),
+  });
   const layoutName = typeof sharedState.layout === "string" && sharedState.layout ? sharedState.layout : "vaultr";
   const sanitizedTerminals = sanitizeTerminals(rawTerms);
 
@@ -555,6 +645,7 @@ export async function runFeedbackCapture(deps) {
     machines,
     keys: keyList,
     sharedState,
+    panelPayloads,
     providerCounts,
     hasScreenshot,
     screenshotPath: hasScreenshot ? stageRel : null,
