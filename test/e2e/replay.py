@@ -153,10 +153,11 @@ def replay_bundle(
     if not target_panels:
         target_panels = ["ob-quotas"]
 
-    # Open each target stack panel first so Herdr mounts its mod instance before seeding/querying.
+    # Open and mount each target stack panel sequentially so Herdr starts its mod copy.
     for panel in target_panels:
         if panel not in ("ob-status", "ob-pane"):
             app.do(f"ob-tabs.open:{panel}")
+            time.sleep(0.18)
     time.sleep(settle)
 
     raw_quotas = quotas_override if quotas_override is not None else extract_quotas_payload(ui_tree)
@@ -164,36 +165,38 @@ def replay_bundle(
     if raw_quotas:
         norm_quotas = normalize_quotas_for_sandbox(raw_quotas, preferred_machine=_focused_machine(ui_tree))
         if norm_quotas:
-            if "ob-quotas" not in target_panels:
-                app.do("ob-tabs.open:ob-quotas")
-                time.sleep(0.15)
+            app.do("ob-tabs.open:ob-quotas")
+            time.sleep(0.18)
             write_replay_fixture(app.home, "quotas.json", norm_quotas)
-            app.hook("ob-quotas.seed:quotas.json", "ob-quotas: seeded quotas.json", timeout=8.0)
+            app.hook("ob-quotas.seed:quotas", "ob-quotas: seeded quotas", timeout=8.0)
             seeded.append("ob-quotas")
 
     for mod, payload in (panel_seeds or {}).items():
         if not isinstance(mod, str) or not mod.startswith("ob-"):
             continue
-        fname = f"{mod}.json"
-        if mod not in target_panels:
-            app.do(f"ob-tabs.open:{mod}")
-            time.sleep(0.15)
+        stem = mod.replace(".", "-")
+        fname = f"{stem}.json"
+        app.do(f"ob-tabs.open:{mod}")
+        time.sleep(0.18)
         write_replay_fixture(app.home, fname, payload)
-        app.hook(f"{mod}.seed:{fname}", f"{mod}: seeded {fname}", timeout=8.0)
+        app.hook(f"{mod}.seed:{stem}", f"{mod}: seeded {stem}", timeout=8.0)
         seeded.append(mod)
 
     if seeded:
         time.sleep(settle)
 
+    states = {}
+    for panel in target_panels:
+        if panel not in ("ob-status", "ob-pane"):
+            app.do(f"ob-tabs.open:{panel}")
+            time.sleep(0.15)
+        raw = app.hook(f"{panel}.state", f"{panel}: state ", timeout=8.0)
+        states[panel] = json.loads(raw)
+
     # Re-open the first requested panel on top before snapshotting so the screenshot shows it.
     if target_panels and target_panels[0] not in ("ob-status", "ob-pane"):
         app.do(f"ob-tabs.open:{target_panels[0]}")
-        time.sleep(0.2)
-
-    states = {}
-    for panel in target_panels:
-        raw = app.hook(f"{panel}.state", f"{panel}: state ", timeout=8.0)
-        states[panel] = json.loads(raw)
+        time.sleep(0.25)
 
     saved_shot = None
     if shot_path:

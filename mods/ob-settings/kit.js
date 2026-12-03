@@ -518,9 +518,10 @@ export function locateCommand(c) {
 // Test-only replay fixture reader (test/e2e/replay.py): reads ${appHome()}/data/replay/<safe-name>.json.
 export async function readReplayJson(name) {
   const s = String(name ?? "").trim();
-  if (!/^[A-Za-z0-9._-]+\.json$/.test(s)) return null;
+  if (!/^[A-Za-z0-9_-]+(?:\.json)?$/.test(s)) return null;
+  const file = s.endsWith(".json") ? s : `${s}.json`;
   try {
-    const text = await readTextFile(`${appHome()}/data/replay/${s}`);
+    const text = await readTextFile(`${appHome()}/data/replay/${file}`);
     return text != null ? JSON.parse(text) : null;
   } catch {
     return null;
