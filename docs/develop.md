@@ -184,8 +184,11 @@ On Linux a driver can be built from a nested X server (`Xvfb` or `Xephyr`), `her
   its elements that have ids in `mark()` (`ob-settings` and `ob-menu` do). Off by default: no listener is added.
 - **What the Hotkeys tab and panels show.** `ob-settings.state[:<action>]` logs the scope, filter, listed rows and
   footer, and one row's keys, warnings and buttons, from the same row model the view draws. `ob-settings.dump:*` logs
-  `keys()`. `ob-sessions`, `ob-agents`, `ob-outline`, `ob-graph` and `ob-switcher` each expose a read-only `state`
-  command used by `full_agent_naming.py`; it runs only when asked.
+  `keys()`. Every Vaultr panel (`ob-sessions`, `ob-agents`, `ob-outline`, `ob-graph`, `ob-switcher`, `ob-quotas`,
+  `ob-bookmarks`, `ob-recent`, `ob-search`, `ob-props`, `ob-status`, `ob-pane`) exposes a read-only `state` command;
+  `test/e2e/replay.py` replays captured feedback bundles (`python3 -m e2e.replay --bundle <dir> --panel ob-quotas --out <png>`)
+  by seeding sanitized payloads via `<mod>.seed:<file>` under `${appHome()}/data/replay/` and collecting `<mod>.state`
+  snapshots plus screenshots.
 - **What a key press did.** `Effects.of(chord)` presses the chord and returns what changed: `left`, `right` (a side
   column toggled), `switcher`, `settings` (an overlay opened), `tab+`, `tab-`, `pane+`, `zoom+`, `zoom-`.
 

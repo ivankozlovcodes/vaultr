@@ -21,6 +21,7 @@ KIT_HELPERS_JS = (
     "}\n"
     "export function mark(el) { return el; }\n"
     "export function locateCommand() { return false; }\n"
+    "export async function readReplayJson() { return null; }\n"
 )
 
 NODE = shutil.which("node")

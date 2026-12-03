@@ -515,6 +515,18 @@ export function locateCommand(c) {
   return false;
 }
 
+// Test-only replay fixture reader (test/e2e/replay.py): reads ${appHome()}/data/replay/<safe-name>.json.
+export async function readReplayJson(name) {
+  const s = String(name ?? "").trim();
+  if (!/^[A-Za-z0-9._-]+\.json$/.test(s)) return null;
+  try {
+    const text = await readTextFile(`${appHome()}/data/replay/${s}`);
+    return text != null ? JSON.parse(text) : null;
+  } catch {
+    return null;
+  }
+}
+
 // ---------------------------------------------------------------- text and numbers
 export function ago(ms, now = Date.now()) {
   if (!ms) return "";

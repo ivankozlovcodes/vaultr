@@ -614,8 +614,6 @@ class OverlayKeyContext(unittest.TestCase):
                 + "export const kbd = () => proxyEl();\n"
                 + "export const tc = () => ({});\n"
                 + "export const alpha = () => '#000';\n"
-                + "export const mark = (el) => el;\n"
-                + "export const locateCommand = () => false;\n"
                 + KIT_HELPERS_JS,
                 encoding="utf-8",
             )

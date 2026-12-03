@@ -15,7 +15,7 @@ import {
 import {
   S, tc, alpha, icon, iconButton, badge, sectionHeader, emptyState, provider, machineLabel,
   machineOf, ago, takeFocus, isShown, followTarget, lsGet, lsSet,
-  splitCmd, mark, locateCommand,
+  splitCmd, mark, locateCommand, readReplayJson,
 } from "./kit.js";
 import { normMachineMode } from "./machines.js";
 import { mergeMachineQuotas, formatWindow, matchSessionPool } from "./quotas.js";
@@ -270,6 +270,16 @@ export default class Quotas extends View {
       this.handle.focus();
     } else if (verb === "state") {
       console.log(`ob-quotas: state ${JSON.stringify(this.snapshot())}`);
+    } else if (verb === "seed" && arg) {
+      cx.spawn(async (cx) => {
+        const parsed = await readReplayJson(arg);
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+          this.failedAt = {};
+          this.saveCache(parsed);
+          console.log(`ob-quotas: seeded ${arg}`);
+          cx.notify();
+        }
+      });
     }
   }
 
