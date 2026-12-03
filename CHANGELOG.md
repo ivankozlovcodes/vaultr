@@ -61,6 +61,8 @@
   duplicate parents under Unattached; parents found through `forked_from`.
 - **Graph (`mods/ob-graph`)**: the narrow toolbar wraps.
 - **Feed (`mods/ob-feed`)**: the scanner slot is released after a scan error.
+- **Feedback dialog (`mods/ob-feedback`)**: Retake while a capture runs no
+  longer fails; captures take turns.
 
 ### Removed
 
