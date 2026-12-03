@@ -58,9 +58,9 @@ Tests come in tiers. One command runs each: `python3 test/run.py <tier>`.
 |---|---|---|---|---|
 | `quick` (the default) | the unit test files that cover what changed since HEAD, plus the two tree-wide guards (`test_repo.py`, `test_references.py`) | nothing | from about 15 seconds (the two guards) up to the `unit` time, when `kit/` or many mods changed | after every change |
 | `unit` | every unit test file (`test/test_*.py`), each in its own process, several at once | nothing | about a minute | before a commit |
-| `e2e-quick` | `test/e2e/quick_*.py`: what has broken before, on a real window | a driver | about 2 minutes, one app start (as last measured on a driver machine) | after a change to keys or the Hotkeys tab |
+| `e2e-quick` | `test/e2e/quick_*.py`: what has broken before, on a real window | a driver | about 2 minutes, one app start | after a change to keys or the Hotkeys tab |
 | `e2e` | `test/e2e/full_*.py`: the whole Hotkeys matrix and agent naming | a driver | about 9 minutes | before a merge to `main` |
-| `full` | `unit`, then `e2e-quick` and `e2e` on one window | a driver | about 12 minutes | before a merge to `main` or a release |
+| `full` | `unit`, then `e2e-quick` and `e2e` on one window | a driver | about 11 minutes | before a merge to `main` or a release |
 
 - A tier is a set of files: `test/test_*.py` is unit, `test/e2e/quick_*.py` is e2e-quick, `test/e2e/full_*.py` is e2e.
   The unit tiers never load `test/e2e/`, with or without a driver in the environment.
