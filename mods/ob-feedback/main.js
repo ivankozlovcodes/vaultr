@@ -115,18 +115,30 @@ export default class FeedbackDialog extends View {
     }
   }
 
-  async captureFresh(opts = {}) {
-    const cap = await runFeedbackCapture({
-      appHome, home, layout, layouts, focused, spaces, panes, agents, terminals,
-      machines, window: appWindow, settings, updates, keys, shared, provider,
-      exec, readTextFile, writeTextFile, fs, ...opts,
+  // Captures take turns: each writes the same staged files against the text it read, so two at once would make the
+  // later write fail.
+  captureFresh(opts = {}) {
+    const job = (this.captureJob ?? Promise.resolve()).catch(() => {}).then(async () => {
+      const cap = await runFeedbackCapture({
+        appHome, home, layout, layouts, focused, spaces, panes, agents, terminals,
+        machines, window: appWindow, settings, updates, keys, shared, provider,
+        exec, readTextFile, writeTextFile, fs, ...opts,
+      });
+      this.capture = cap;
+      this.hasScreenshot = Boolean(cap?.hasScreenshot);
+      return cap;
     });
-    this.capture = cap;
-    this.hasScreenshot = Boolean(cap?.hasScreenshot);
-    return cap;
+    this.captureJob = job;
+    return job;
   }
 
-  async loadInitial() {
+  // One load at a time: a load asked for while one runs is that load.
+  loadInitial() {
+    if (!this.loadJob) this.loadJob = this.loadOnce().finally(() => { this.loadJob = null; });
+    return this.loadJob;
+  }
+
+  async loadOnce() {
     this.loading = true;
     await this.loadFolder();
     let cap = null;

@@ -681,6 +681,37 @@ class FeedbackEndToEndTests(unittest.TestCase):
             self.assertEqual(saved_json, {"keepKey": True, "folder": str(out_dir)})
             self.assertTrue(Path(got["savedRes"]["bundleDir"], "feedback.md").is_file())
 
+    def test_a_second_load_shares_the_first_and_captures_take_turns(self):
+        # Every capture writes the same staged files against the text it read. Two at once made the later write fail
+        # ("stale"): the dialog's own load next to a second one, or Retake pressed while a capture runs.
+        with tempfile.TemporaryDirectory(dir=home_guard.TMP) as tmp:
+            t = Path(tmp)
+            app_dir = t / "app"
+            out_dir = t / "feedback-out"
+            app_dir.mkdir()
+            (app_dir / "feedback.json").write_text(json.dumps({"folder": str(out_dir)}) + "\n", encoding="utf-8")
+
+            got = self._run_script(t, self._base_cfg(out_dir), """
+                const dlg = new FeedbackDialog();
+                dlg.init({}, cx);
+                const a = dlg.loadInitial(), b = dlg.loadInitial();
+                await Promise.all([a, b]);
+                const ev = [];
+                const opts = { layout: () => { ev.push('start'); return null; } };
+                await Promise.all([
+                  dlg.retake(opts).then(() => ev.push('end')),
+                  dlg.retake(opts).then(() => ev.push('end')),
+                ]);
+                const later = dlg.loadInitial();
+                await later;
+                console.log(JSON.stringify({ sameLoad: a === b, newLoadAfterwards: later !== a, ev, loading: dlg.loading, error: dlg.error }));
+            """)
+            self.assertTrue(got["sameLoad"], "a load asked for while one runs is that load")
+            self.assertTrue(got["newLoadAfterwards"])
+            self.assertEqual(got["ev"], ["start", "end", "start", "end"], "the second capture starts after the first ends")
+            self.assertFalse(got["loading"])
+            self.assertIsNone(got["error"])
+
     def test_input_key_context_bindings_and_secondary_submit(self):
         with tempfile.TemporaryDirectory(dir=home_guard.TMP) as tmp:
             t = Path(tmp)
