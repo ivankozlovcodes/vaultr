@@ -73,6 +73,8 @@ export default class Quotas extends View {
     this.scheduledFetch = null;
     this.busy = new Set();
     this.failedAt = {};
+    this.seeded = false;
+    this.seedGen = 0;
     const saved = lsGet("cache", {});
     this.localCache = saved && typeof saved === "object" ? saved : {};
     if (!shared(SHARED_KEY) && Object.keys(this.localCache).length) {
@@ -154,6 +156,7 @@ export default class Quotas extends View {
   }
 
   shouldFetch(machine, now) {
+    if (this.seeded) return false;
     const k = mkey(machine);
     if (this.busy.has(k)) return false;
     if (machine) {
@@ -169,13 +172,16 @@ export default class Quotas extends View {
 
   fetch(machine, cx, force = false) {
     const k = mkey(machine);
+    if (force) this.seeded = false;
     if (this.busy.has(k)) return;
     if (!force && !this.shouldFetch(machine, Date.now())) return;
+    const gen = this.seedGen;
     this.busy.add(k);
     cx.notify();
     cx.spawn(async (cx) => {
       try {
         const res = await provider.quota({ machine, timeout: EXEC_TIMEOUT });
+        if (this.seedGen !== gen) return;
         const { ok, reason, error, at, providers: items } = res ?? {};
         if (!ok) {
           if (reason === "unsupported") {
@@ -196,14 +202,17 @@ export default class Quotas extends View {
         if (allFailed) this.failedAt[k] = Date.now();
         else delete this.failedAt[k];
       } catch (e) {
+        if (this.seedGen !== gen) return;
         this.failedAt[k] = Date.now();
         const msg = String(e?.message ?? e).split("\n").pop()?.slice(0, 200) || "Could not read quotas";
         const cur = this.cache();
         const merged = mergeMachineQuotas(cur[k], { error: msg });
         this.saveCache({ ...cur, [k]: merged });
       }
-      this.busy.delete(k);
-      cx.notify();
+      if (this.seedGen === gen) {
+        this.busy.delete(k);
+        cx.notify();
+      }
     });
   }
 
@@ -274,6 +283,9 @@ export default class Quotas extends View {
       cx.spawn(async (cx) => {
         const parsed = await readReplayJson(arg);
         if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+          this.seedGen += 1;
+          this.seeded = true;
+          this.busy.clear();
           this.failedAt = {};
           this.saveCache(parsed);
           console.log(`ob-quotas: seeded ${arg}`);
