@@ -7,6 +7,7 @@
 // A relative one is refused, since it would be resolved against the process's folder, not the person's.
 
 const ABSOLUTE = /^([A-Za-z]:[\\/]|\/|\\\\)/;
+const LINK_TARGETS = new Set(["obsidian", "viewer", "editor"]);
 
 // A full path with ~ expanded and trailing slashes dropped; null for a relative path.
 export function expandPath(p, home) {
@@ -19,6 +20,24 @@ export function expandPath(p, home) {
 
 const trim = (p) => String(p ?? "").replace(/^\/+|\/+$/g, "");
 
+function normalizeLinkTarget(value) {
+  const s = typeof value === "string" ? value.trim().toLowerCase() : "";
+  return LINK_TARGETS.has(s) ? s : "obsidian";
+}
+
+function normalizeRemoteVaults(value) {
+  if (!Array.isArray(value)) return [];
+  const out = [];
+  for (const item of value) {
+    if (typeof item !== "string") continue;
+    const norm = item.trim().replace(/\\/g, "/").replace(/\/+$/, "");
+    if (!norm || norm === "~" || norm === "/") continue;
+    if (!norm.startsWith("~/") && !ABSOLUTE.test(norm)) continue;
+    if (!out.includes(norm)) out.push(norm);
+  }
+  return out;
+}
+
 // The settings in effect. `own` is obsidian.json parsed; `daily` and `app` are the vault's .obsidian JSON,
 // parsed (or {}). Throws "No vault set." when obsidian.json has no vault: there is no other source for one.
 export function buildConfig({ own = {}, daily = {}, app = {}, home }) {
@@ -30,6 +49,8 @@ export function buildConfig({ own = {}, daily = {}, app = {}, home }) {
     root,
     name: root.split(/[\\/]/).pop(),
     editor: Array.isArray(own.editor) && own.editor.length ? own.editor : null,
+    linkTarget: normalizeLinkTarget(own.linkTarget),
+    remoteVaults: normalizeRemoteVaults(own.remoteVaults),
     daily: {
       folder: trim(own.dailyFolder ?? daily.folder),
       format: own.dailyFormat ?? daily.format ?? "YYYY-MM-DD",

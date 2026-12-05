@@ -37,6 +37,8 @@ DAILY_RULES = os.path.join(ROOT, "mods", "ob-tabs", "vault_rules.js")
 OB_TABS = os.path.join(ROOT, "mods", "ob-tabs", "main.js")
 PANEL = os.path.join(ROOT, "mods", "obsidian", "panel.js")
 VAULT = os.path.join(ROOT, "mods", "obsidian", "vault.js")
+LINKS = os.path.join(ROOT, "mods", "obsidian", "links.js")
+LINK_ENTRY = os.path.join(ROOT, "mods", "obsidian", "link.js")
 
 
 class ExpandPath(unittest.TestCase):
@@ -79,6 +81,20 @@ class BuildConfig(unittest.TestCase):
     def test_editor_is_an_argument_list_only_when_set(self):
         self.assertEqual(self.build({"vault": "/v", "editor": ["code", "--wait"]})["editor"], ["code", "--wait"])
         self.assertIsNone(self.build({"vault": "/v"})["editor"])
+
+    def test_link_target_defaults_to_obsidian_and_accepts_known_modes(self):
+        self.assertEqual(self.build({"vault": "/v"})["linkTarget"], "obsidian")
+        self.assertEqual(self.build({"vault": "/v", "linkTarget": "viewer"})["linkTarget"], "viewer")
+        self.assertEqual(self.build({"vault": "/v", "linkTarget": " Editor "})["linkTarget"], "editor")
+        self.assertEqual(self.build({"vault": "/v", "linkTarget": "unknown"})["linkTarget"], "obsidian")
+
+    def test_remote_vaults_normalizes_and_filters_entries(self):
+        c = self.build({
+            "vault": "/v",
+            "remoteVaults": [" /srv/remote/Notes/ ", "~/sync/vault\\", "relative/path", "/", "~", "", "/srv/remote/Notes"],
+        })
+        self.assertEqual(c["remoteVaults"], ["/srv/remote/Notes", "~/sync/vault"])
+        self.assertEqual(self.build({"vault": "/v"})["remoteVaults"], [])
 
 
 class SettingsStamp(unittest.TestCase):
@@ -275,3 +291,271 @@ class PanelDragPaths(unittest.TestCase):
             self.assertEqual(got["treeNote"], {"paths": ["/srv/vault/Projects/Plan.md"], "opts": {"on": None}})
             self.assertEqual(got["rootNote"], {"paths": ["/srv/vault/Inbox.md"], "opts": {"on": None}})
             self.assertEqual(got["opened"], [["Projects/Plan.md", "viewer"]])
+
+
+class TerminalLinks(unittest.TestCase):
+    """Pure rules in mods/obsidian/links.js: mapping local, remote, file://, and relative .md links to vault notes."""
+
+    CFG = {"root": "/srv/sync/My Drive/Notes", "name": "Notes", "remoteVaults": []}
+
+    def candidates(self, click, cfg=None, opts=None):
+        args = [click, cfg or self.CFG]
+        if opts is not None:
+            args.append(opts)
+        return call_in(LINKS, "linkCandidates", *args)
+
+    def test_parse_file_uri_decodes_spaces_authorities_windows_and_lines(self):
+        self.assertEqual(
+            call_in(LINKS, "parseFileUri", "file:///srv/sync/My%20Drive/Notes/wiki/guide.md#L42"),
+            {"path": "/srv/sync/My Drive/Notes/wiki/guide.md", "line": 42},
+        )
+        self.assertEqual(
+            call_in(LINKS, "parseFileUri", "file://localhost/srv/Notes/a.md#L10-L20"),
+            {"path": "/srv/Notes/a.md", "line": 10},
+        )
+        self.assertEqual(
+            call_in(LINKS, "parseFileUri", "file://remote-host/srv/box/Notes/a.md#Heading"),
+            {"path": "/srv/box/Notes/a.md", "line": None},
+        )
+        self.assertEqual(
+            call_in(LINKS, "parseFileUri", "file:///C:/Work/Notes/doc.md?x=1"),
+            {"path": "C:/Work/Notes/doc.md", "line": None},
+        )
+        self.assertEqual(
+            call_in(LINKS, "parseFileUri", "file:///srv/Notes/100%%20caf%C3%A9%20(v1)+a%23b%2520.md"),
+            {"path": "/srv/Notes/100% café (v1)+a#b%20.md", "line": None},
+        )
+        self.assertIsNone(call_in(LINKS, "parseFileUri", "https://example.com/a.md"))
+
+    def test_strip_line_suffix_handles_line_col_and_trailing_dot(self):
+        self.assertEqual(call_in(LINKS, "stripLineSuffix", "wiki/guide.md:12:5."), {"path": "wiki/guide.md", "line": 12})
+        self.assertEqual(call_in(LINKS, "stripLineSuffix", "C:/Notes/a.md:7"), {"path": "C:/Notes/a.md", "line": 7})
+        self.assertEqual(call_in(LINKS, "stripLineSuffix", "wiki/guide.md"), {"path": "wiki/guide.md", "line": None})
+
+    def test_local_vault_file_matches_and_local_repo_file_is_not_hijacked(self):
+        self.assertEqual(
+            self.candidates({"link": {"kind": "file", "raw": "file:///...", "path": "/srv/sync/My Drive/Notes/wiki/guide.md"}}),
+            ["wiki/guide.md"],
+        )
+        # Existing local file outside the vault must pass through to the OS opener even if named like a note.
+        self.assertEqual(
+            self.candidates({"link": {"kind": "file", "raw": "./docs/develop.md", "path": "/srv/repo/docs/develop.md"}}),
+            [],
+        )
+        self.assertEqual(
+            self.candidates({"link": {"kind": "file", "raw": "/srv/repo/Notes/README.md", "path": "/srv/repo/Notes/README.md"}}),
+            [],
+        )
+
+    def test_remote_file_uri_matches_by_vault_name_and_synthetic_root(self):
+        self.assertEqual(
+            self.candidates({
+                "link": {"kind": "file", "raw": "file:///srv/box/Drive/My%20Drive/Notes/wiki/guide.md", "path": None},
+                "source": {"machine": "box1"},
+            }),
+            ["wiki/guide.md"],
+        )
+        self.assertEqual(
+            self.candidates({
+                "link": {"kind": "file", "raw": "file:///Notes/wiki/guide.md", "path": None},
+                "source": {"machine": "box2"},
+            }),
+            ["wiki/guide.md"],
+        )
+
+    def test_remote_vaults_matches_custom_folder_names_and_tilde_prefixes(self):
+        cfg = {
+            "root": "/srv/sync/Notes",
+            "name": "Notes",
+            "remoteVaults": ["/mnt/mirror", "/mnt/mirror/sub", "~/cache/vault-copy"],
+        }
+        self.assertEqual(
+            self.candidates({"link": {"kind": "file", "raw": "file:///mnt/mirror/sub/daily/2026-01-01.md", "path": None}}, cfg),
+            ["daily/2026-01-01.md", "sub/daily/2026-01-01.md"],
+        )
+        self.assertEqual(
+            self.candidates({"link": {"kind": "file", "raw": "file:///srv/worker/cache/vault-copy/projects/a.md", "path": None}}, cfg),
+            ["projects/a.md"],
+        )
+        # Local symlink alias listed in remoteVaults matches only under the local home, never unrelated subdirs.
+        self.assertEqual(
+            self.candidates(
+                {"link": {"kind": "file", "raw": "~/cache/vault-copy/a.md", "path": "/tmp/vaultr-home/cache/vault-copy/a.md"}},
+                cfg,
+                {"home": HOME},
+            ),
+            ["a.md"],
+        )
+        self.assertEqual(
+            self.candidates(
+                {"link": {"kind": "file", "raw": "./README.md", "path": "/tmp/vaultr-home/git/app/cache/vault-copy/README.md"}},
+                cfg,
+                {"home": HOME},
+            ),
+            [],
+        )
+
+    def test_relative_paths_try_vault_cwd_first_and_block_traversal(self):
+        self.assertEqual(
+            self.candidates({
+                "link": {"kind": "file", "raw": "./spec.md:15", "path": None},
+                "source": {"machine": "box1", "cwd": "/srv/box/Notes/projects/alpha"},
+            }),
+            ["projects/alpha/spec.md", "spec.md"],
+        )
+        self.assertEqual(
+            self.candidates({
+                "link": {"kind": "file", "raw": "../beta/spec.md", "path": None},
+                "source": {"machine": "box1", "cwd": "/srv/box/Notes/projects/alpha"},
+            }),
+            ["projects/beta/spec.md"],
+        )
+        # Traversal above vault root is rejected (both in link path and in source.cwd).
+        self.assertEqual(
+            self.candidates({
+                "link": {"kind": "file", "raw": "../../outside.md", "path": None},
+                "source": {"cwd": "/srv/sync/My Drive/Notes/sub"},
+            }),
+            [],
+        )
+        self.assertEqual(
+            self.candidates({
+                "link": {"kind": "file", "raw": "secret.md", "path": None},
+                "source": {"cwd": "/srv/sync/My Drive/Notes/../other"},
+            }),
+            ["secret.md"],
+        )
+        for bad in [
+            "file:///srv/box/Notes/%2e%2e/secret.md",
+            "file:///srv/box/Notes/a%5c..%5c..%5csecret.md",
+            "file:///srv/box/Notes/sub%2f..%2f..%2fsecret.md",
+            "file:///srv/box/Notes/bad%00.md",
+        ]:
+            with self.subTest(bad=bad):
+                self.assertEqual(self.candidates({"link": {"kind": "file", "raw": bad, "path": None}}), [])
+        # Vault-relative path from an unrelated code repo cwd.
+        self.assertEqual(
+            self.candidates({
+                "link": {"kind": "file", "raw": "wiki/guide.md", "path": None},
+                "source": {"cwd": "/srv/code/app"},
+            }),
+            ["wiki/guide.md"],
+        )
+
+    def test_windows_drive_macos_case_canvas_and_unsupported_rejection(self):
+        win_cfg = {"root": "C:\\Work\\Notes", "name": "Notes", "remoteVaults": []}
+        self.assertEqual(
+            self.candidates({"link": {"kind": "file", "raw": "file:///c:/work/notes/Sub/A.md", "path": "c:/work/notes/Sub/A.md"}}, win_cfg),
+            ["Sub/A.md"],
+        )
+        # macOS case-insensitive local vault match works when opted in; POSIX stays case-sensitive otherwise.
+        ci_click = {"link": {"kind": "file", "raw": "file:///...", "path": "/srv/sync/my drive/notes/wiki/guide.md"}}
+        self.assertEqual(self.candidates(ci_click, self.CFG, {"caseInsensitive": True}), ["wiki/guide.md"])
+        self.assertEqual(self.candidates(ci_click, self.CFG, {"caseInsensitive": False}), [])
+        self.assertEqual(
+            self.candidates({"link": {"kind": "file", "raw": "file:///srv/box/Notes/maps/overview%20v2.canvas", "path": None}}),
+            ["maps/overview v2.canvas"],
+        )
+        self.assertEqual(self.candidates({"link": {"kind": "url", "raw": "https://example.com/a.md"}}), [])
+        self.assertEqual(self.candidates({"link": {"kind": "file", "raw": "images/pic.png", "path": None}}), [])
+
+    def test_link_line_prefers_explicit_line_then_uri_and_suffix(self):
+        self.assertEqual(call_in(LINKS, "linkLine", {"link": {"line": 9, "raw": "a.md:4"}}), 9)
+        self.assertEqual(call_in(LINKS, "linkLine", {"link": {"raw": "file:///Notes/a.md#L27"}}), 27)
+        self.assertEqual(call_in(LINKS, "linkLine", {"link": {"raw": "wiki/a.md:14:2"}}), 14)
+        self.assertIsNone(call_in(LINKS, "linkLine", {"link": {"raw": "wiki/a.md"}}))
+
+    def test_mod_manifest_link_handler_pattern_matches_md_and_canvas_only(self):
+        import re
+        with open(os.path.join(ROOT, "mods", "obsidian", "mod.json"), encoding="utf-8") as f:
+            rules = json.load(f)["link_handlers"]
+        self.assertEqual(len(rules), 1)
+        self.assertEqual(rules[0]["kind"], "file")
+        pat = re.compile(rules[0]["pattern"])
+        for ok in ("wiki/a.md", "README.MD", "maps/flow.canvas", "maps/FLOW.CANVAS"):
+            self.assertRegex(ok, pat)
+        for bad in ("wiki/a.mdx", "wiki/a.md.bak", "img/pic.png", "wiki/canvas"):
+            self.assertNotRegex(bad, pat)
+
+
+@unittest.skipUnless(shutil.which("node"), "node is not installed")
+class HandleLink(unittest.TestCase):
+    """End-to-end tests of mods/obsidian/link.js handleLink(click) under node."""
+
+    def test_handle_link_opens_existing_vault_notes_and_passes_missing_or_unset(self):
+        import tempfile
+        from pathlib import Path
+        node = shutil.which("node")
+        with tempfile.TemporaryDirectory(prefix="obsidian-link-") as folder:
+            mod_dir = Path(folder)
+            shutil.copy(CONFIG, mod_dir / "config.js")
+            shutil.copy(LINKS, mod_dir / "links.js")
+            (mod_dir / "link.js").write_text(local_imports(Path(LINK_ENTRY).read_text(encoding="utf-8")), encoding="utf-8")
+            (mod_dir / "package.json").write_text('{"type":"module"}\n', encoding="utf-8")
+            (mod_dir / "herdr.js").write_text(
+                "export const existing = new Set([\n"
+                "  '/srv/Notes/wiki/guide.md',\n"
+                "  '/srv/Notes/projects/alpha/spec.md',\n"
+                "  '/srv/Notes/maps/flow.canvas',\n"
+                "]);\n"
+                "export const home = () => '/tmp/vaultr-home';\n"
+                "export const window = () => ({ platform: 'macos' });\n"
+                "export const readTextFile = async (p) => (existing.has(p) ? '# note' : null);\n",
+                encoding="utf-8",
+            )
+            (mod_dir / "vault.js").write_text(
+                "export const opened = [];\n"
+                "export let currentCfg = { root: '/srv/Notes', name: 'Notes', linkTarget: 'obsidian', remoteVaults: [] };\n"
+                "export let failOpen = false;\n"
+                "export const setCfg = (c) => { currentCfg = c; };\n"
+                "export const setFailOpen = (v) => { failOpen = v; };\n"
+                "export const config = async () => { if (!currentCfg) throw new Error('No vault set.'); return currentCfg; };\n"
+                "export const open = async (rel, how, line) => { if (failOpen) throw new Error('boom'); opened.push({ rel, how, line }); };\n",
+                encoding="utf-8",
+            )
+            code = (
+                f'import {{ handleLink }} from "{(mod_dir / "link.js").as_uri()}";\n'
+                f'import {{ opened, setCfg, setFailOpen }} from "{(mod_dir / "vault.js").as_uri()}";\n'
+                "const r1 = await handleLink({\n"
+                "  link: { kind: 'file', raw: 'file:///srv/box/Notes/wiki/guide.md#L12', path: null },\n"
+                "  source: { machine: 'remote1', cwd: '/srv/box/repo' },\n"
+                "});\n"
+                "setCfg({ root: '/srv/Notes', name: 'Notes', linkTarget: 'viewer', remoteVaults: [] });\n"
+                "const r2 = await handleLink({\n"
+                "  link: { kind: 'file', raw: 'spec.md:8', path: null, line: 8 },\n"
+                "  source: { machine: 'remote1', cwd: '/srv/box/Notes/projects/alpha' },\n"
+                "});\n"
+                "const rCanvas = await handleLink({\n"
+                "  link: { kind: 'file', raw: 'file:///srv/box/Notes/maps/flow.canvas', path: null },\n"
+                "  source: { machine: 'remote1' },\n"
+                "});\n"
+                "const r3 = await handleLink({\n"
+                "  link: { kind: 'file', raw: 'file:///srv/box/Notes/missing.md', path: null },\n"
+                "  source: { machine: 'remote1' },\n"
+                "});\n"
+                "const r4 = await handleLink({\n"
+                "  link: { kind: 'file', raw: './docs/develop.md', path: '/srv/repo/docs/develop.md' },\n"
+                "  source: { machine: null, cwd: '/srv/repo' },\n"
+                "});\n"
+                "setFailOpen(true);\n"
+                "const rFail = await handleLink({\n"
+                "  link: { kind: 'file', raw: 'wiki/guide.md', path: null },\n"
+                "  source: {},\n"
+                "});\n"
+                "setFailOpen(false);\n"
+                "setCfg(null);\n"
+                "const r5 = await handleLink({\n"
+                "  link: { kind: 'file', raw: 'wiki/guide.md', path: null },\n"
+                "  source: {},\n"
+                "});\n"
+                "console.log(JSON.stringify({ results: [r1, r2, rCanvas, r3, r4, rFail, r5], opened }));\n"
+            )
+            res = subprocess.run([node, "--input-type=module", "-e", code], capture_output=True, text=True, timeout=60)
+            self.assertEqual(res.returncode, 0, res.stderr)
+            got = json.loads(res.stdout)
+            self.assertEqual(got["results"], ["handled", "handled", "handled", "pass", "pass", "pass", "pass"])
+            self.assertEqual(got["opened"], [
+                {"rel": "wiki/guide.md", "how": "obsidian", "line": 12},
+                {"rel": "projects/alpha/spec.md", "how": "viewer", "line": 8},
+                {"rel": "maps/flow.canvas", "how": "obsidian", "line": None},
+            ])

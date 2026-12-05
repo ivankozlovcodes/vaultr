@@ -143,6 +143,23 @@ class Layout(unittest.TestCase):
         outside = {m for m in mod_refs(self.layout) if not os.path.isdir(os.path.join(MODS, m))}
         self.assertEqual(outside, SHIPPED)
 
+    def test_link_handlers_name_mods_with_rules_and_entry(self):
+        handlers = self.layout.get("link_handlers") or []
+        self.assertIsInstance(handlers, list)
+        self.assertIn("obsidian", handlers)
+        for name in handlers:
+            manifest_path = os.path.join(MODS, name, "mod.json")
+            self.assertTrue(os.path.isfile(manifest_path), f"missing mod.json for link handler {name}")
+            with open(manifest_path, encoding="utf-8") as f:
+                manifest = json.load(f)
+            rules = manifest.get("link_handlers")
+            self.assertIsInstance(rules, list, f"{name} mod.json missing link_handlers")
+            self.assertTrue(rules, f"{name} mod.json has empty link_handlers")
+            entry = os.path.join(MODS, name, "link.js")
+            self.assertTrue(os.path.isfile(entry), f"missing link.js for link handler {name}")
+            with open(entry, encoding="utf-8") as f:
+                self.assertIn("handleLink", f.read(), f"{name}/link.js does not export handleLink")
+
     def test_stack_active_is_a_child(self):
         stacks = [n for n in walk(self.layout) if n.get("type") == "stack"]
         self.assertEqual(len(stacks), 4)
