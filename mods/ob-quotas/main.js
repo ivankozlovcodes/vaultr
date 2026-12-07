@@ -14,16 +14,18 @@ import {
 } from "herdr";
 import {
   S, tc, alpha, icon, iconButton, badge, sectionHeader, emptyState, provider, machineLabel,
-  machineOf, ago, takeFocus, isShown, followTarget, lsGet, lsSet,
+  machineOf, ago, takeFocus, isShown, lsGet, lsSet,
   splitCmd, mark, locateCommand, readReplayJson,
 } from "./kit.js";
 import { normMachineMode } from "./machines.js";
-import { mergeMachineQuotas, formatWindow, matchSessionPool } from "./quotas.js";
+import {
+  mergeMachineQuotas, formatWindow, matchSessionPool, modelFromLabels, resolveQuotaTarget, quotaFetchDue,
+} from "./quotas.js";
 
 const TTL = 5 * 60_000;
 const RETRY = 60_000;
 const POLL_MS = 30_000;
-const EXEC_TIMEOUT = 45_000;
+const EXEC_TIMEOUT = 60_000;
 const SHARED_KEY = "ob.quotas";
 
 const mkey = (m) => m ?? "local";
@@ -113,41 +115,33 @@ export default class Quotas extends View {
     const ps = panes();
     const sp = spaces();
     const f = focused();
-    const agentAddrs = new Set(ag.map((a) => a.address));
-    const isAgentAddr = (addr) => Boolean(addr && agentAddrs.has(addr));
-    const activeSpace = sp.find((s) => s.id === f?.space) ?? sp.find((s) => s.active) ?? sp[0] ?? null;
-    const activeTab = activeSpace?.tabs?.find((x) => x.id === f?.tab) ?? activeSpace?.tabs?.find((x) => x.active) ?? activeSpace?.tabs?.[0] ?? null;
-    const tabPanes = activeTab ? ps.filter((p) => p.tab === activeTab.id && p.terminal) : [];
-    const tabAgent = tabPanes.find((p) => p.focused && isAgentAddr(p.terminal)) ?? tabPanes.find((p) => isAgentAddr(p.terminal)) ?? null;
-    const focusTerminal = f?.terminal && isAgentAddr(f.terminal) ? f.terminal : tabAgent?.terminal ?? null;
-    const focusPane = f?.terminal && isAgentAddr(f.terminal) ? f.pane : tabAgent?.pane ?? null;
-    const focusObj = focusTerminal ? { pane: focusPane, terminal: focusTerminal, agent: true } : null;
-    const rAgent = followTarget({ pinned: null, focused: focusObj, last: this.lastAgent, terminals: ts, wantAgent: true });
-    this.lastAgent = rAgent.last;
-    const anyFocusObj = f?.terminal ? { pane: f.pane, terminal: f.terminal, agent: false } : (tabPanes[0] ? { pane: tabPanes[0].pane, terminal: tabPanes[0].terminal, agent: false } : null);
-    const rAny = rAgent.terminal ? rAgent : followTarget({ pinned: null, focused: anyFocusObj, last: this.lastAny, terminals: ts, wantAgent: false });
-    this.lastAny = rAny.last;
-    const followedAddr = rAgent.terminal ?? rAny.terminal ?? null;
-    const autoMachine = followedAddr
-      ? machineOf(followedAddr)
-      : (activeSpace?.machine ?? null);
-
-    let targetMachine = autoMachine;
-    if (this.machineMode === "local") targetMachine = null;
-    else if (this.machineMode.startsWith("remote:")) targetMachine = this.machineMode.slice(7);
+    const r = resolveQuotaTarget({
+      focused: f,
+      spaces: sp,
+      panes: ps,
+      terminals: ts,
+      agents: ag,
+      lastAgent: this.lastAgent,
+      lastAny: this.lastAny,
+      machineMode: this.machineMode,
+    });
+    this.lastAgent = r.lastAgent;
+    this.lastAny = r.lastAny;
+    const { targetMachine, sessionAddr: addr } = r;
 
     let session = null;
-    const addr = rAgent.terminal ?? null;
     if (addr && (machineOf(addr) ?? null) === (targetMachine ?? null)) {
       const term = ts.find((t) => t.address === addr) ?? null;
       const agItem = ag.find((a) => a.address === addr) ?? null;
       const pane = ps.find((p) => p.terminal === addr) ?? null;
       const psess = provider.session(addr);
       const argv = term?.foreground?.argv ?? term?.argv ?? null;
+      const progApp = (prog) => (prog?.key && prog.key !== "program" && prog.key !== "agent" ? prog.key : prog?.name) ?? null;
+      const app = term?.report?.app ?? agItem?.app ?? pane?.app ?? progApp(term?.program) ?? progApp(agItem?.program) ?? progApp(pane?.program) ?? null;
       session = {
         provider: psess?.provider ?? null,
-        app: term?.report?.app ?? agItem?.app ?? pane?.app ?? term?.program?.key ?? agItem?.program?.key ?? null,
-        model: term?.report?.model ?? agItem?.model ?? modelFromArgv(argv),
+        app,
+        model: term?.report?.model ?? agItem?.model ?? psess?.model ?? modelFromLabels(term?.labels, app) ?? modelFromArgv(argv),
         title: psess?.title ?? term?.title ?? agItem?.title ?? pane?.title ?? null,
         argv,
       };
@@ -156,18 +150,18 @@ export default class Quotas extends View {
   }
 
   shouldFetch(machine, now) {
-    if (this.seeded) return false;
     const k = mkey(machine);
-    if (this.busy.has(k)) return false;
-    if (machine) {
-      const mInfo = machines().find((x) => !x.temporary && x.name === machine);
-      if (mInfo && mInfo.layout === "unavailable") return false;
-    }
-    const failAt = this.failedAt[k] ?? 0;
-    if (failAt && now - failAt < RETRY) return false;
-    const entry = this.cache()[k];
-    if (!entry?.at) return true;
-    return now - entry.at >= TTL;
+    const mInfo = machine ? machines().find((x) => !x.temporary && x.name === machine) : null;
+    return quotaFetchDue({
+      seeded: this.seeded,
+      busy: this.busy.has(k),
+      unavailable: Boolean(mInfo && mInfo.layout === "unavailable"),
+      failedAt: this.failedAt[k] ?? 0,
+      entryAt: this.cache()[k]?.at ?? null,
+      now,
+      ttl: TTL,
+      retry: RETRY,
+    });
   }
 
   fetch(machine, cx, force = false) {
@@ -188,8 +182,6 @@ export default class Quotas extends View {
             const cur = this.cache();
             this.saveCache({ ...cur, [k]: mergeMachineQuotas(cur[k], { at: Date.now(), items: [], error: null }) });
             delete this.failedAt[k];
-            this.busy.delete(k);
-            cx.notify();
             return;
           }
           throw new Error(error || "Could not read quotas");
@@ -208,10 +200,11 @@ export default class Quotas extends View {
         const cur = this.cache();
         const merged = mergeMachineQuotas(cur[k], { error: msg });
         this.saveCache({ ...cur, [k]: merged });
-      }
-      if (this.seedGen === gen) {
-        this.busy.delete(k);
-        cx.notify();
+      } finally {
+        if (this.seedGen === gen) {
+          this.busy.delete(k);
+          try { cx.notify(); } catch {}
+        }
       }
     });
   }

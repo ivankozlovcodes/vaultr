@@ -226,6 +226,7 @@ export function makeProvider({ feed, exec, readTextFile, appHome }) {
         provider: pid,
         title,
         name: title,
+        model: info.model ?? null,
         session: sess,
         transcript,
         prompts,
@@ -647,7 +648,7 @@ export function makeProvider({ feed, exec, readTextFile, appHome }) {
     }
     const { machine, provider: _prov, timeout, ...rest } = opts && typeof opts === "object" ? opts : {};
     const on = normMachine(machine);
-    const execOpts = { ...(on ? { on } : {}), timeout: timeout ?? 45000 };
+    const execOpts = { ...(on ? { on } : {}), timeout: timeout ?? 60000 };
     const runs = await Promise.all(
       runnable.map(async ({ p, res }) => {
         try {

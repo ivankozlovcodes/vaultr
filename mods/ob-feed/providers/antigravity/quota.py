@@ -6,9 +6,12 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import time
+
+CMD_TIMEOUT = 45
 
 HOME = os.path.expanduser("~")
 PATHS = [
@@ -178,6 +181,34 @@ def parse_iso_ms(val):
         return None
 
 
+_GENERIC_MODEL_TIERS = frozenset({
+    "pro",
+    "flash",
+    "lite",
+    "mini",
+    "nano",
+    "ultra",
+    "max",
+    "high",
+    "low",
+    "medium",
+    "next",
+    "preview",
+    "latest",
+    "fast",
+    "base",
+    "default",
+    "auto",
+    "model",
+    "models",
+    "chat",
+    "code",
+    "thinking",
+    "reasoning",
+    "experimental",
+})
+
+
 def _models_from_description(desc):
     s = str(desc or "").strip()
     if not s:
@@ -187,14 +218,32 @@ def _models_from_description(desc):
         return []
     out = []
     seen = set()
+
+    def add(cand):
+        if cand and cand not in seen:
+            seen.add(cand)
+            out.append(cand)
+
     for part in m.group(1).split(","):
         raw = re.sub(r"\([^)]*\)", "", part).strip().lower()
         if not raw:
             continue
-        for cand in (raw, re.sub(r"\s+", "-", raw)):
-            if cand and cand not in seen:
-                seen.add(cand)
-                out.append(cand)
+        add(raw)
+        add(re.sub(r"\s+", "-", raw))
+        tokens = raw.split()
+        if len(tokens) >= 3:
+            if (
+                not any(ch.isdigit() for ch in tokens[0])
+                and not any(ch.isdigit() for ch in tokens[1])
+                and any(any(ch.isdigit() for ch in tok) for tok in tokens[2:])
+            ):
+                tail = " ".join(tokens[1:])
+                add(tail)
+                add(re.sub(r"\s+", "-", tail))
+            if len(tokens) == 3 and any(ch.isdigit() for ch in tokens[1]):
+                tail_tok = tokens[2]
+                if len(tail_tok) >= 4 and tail_tok.isalpha() and tail_tok not in _GENERIC_MODEL_TIERS:
+                    add(tail_tok)
     return out
 
 
@@ -349,6 +398,32 @@ def _resolve_binary(cfg):
     return which("agy") or which("antigravity")
 
 
+def _run_command(command, env, timeout):
+    use_pg = os.name != "nt" and hasattr(os, "killpg")
+    with subprocess.Popen(
+        command,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        universal_newlines=True,
+        env=env,
+        start_new_session=use_pg,
+    ) as proc:
+        try:
+            stdout, stderr = proc.communicate(timeout=timeout)
+            return proc.returncode, stdout, stderr
+        except subprocess.TimeoutExpired:
+            if use_pg:
+                try:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                except OSError:
+                    proc.kill()
+            else:
+                proc.kill()
+            proc.communicate()
+            raise
+
+
 def antigravity():
     cfg = _load_config()
     if not os.path.isdir(cfg["dir"]):
@@ -359,22 +434,14 @@ def antigravity():
     command = _quiet([binary, "-p", "/usage", "--output-format", "json"])
     env = dict(os.environ, TZ="UTC")
     try:
-        r = subprocess.run(
-            command,
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            universal_newlines=True,
-            env=env,
-            timeout=30,
-        )
+        rc, stdout, stderr = _run_command(command, env, CMD_TIMEOUT)
     except subprocess.TimeoutExpired:
         return {"state": "unknown", "why": "Antigravity took too long to answer"}, cfg
     except OSError:
         return {"state": "unknown", "why": "Couldn't run Antigravity"}, cfg
-    got = parse_antigravity(r.stdout)
-    if got["state"] == "unknown" and r.returncode != 0 and r.stderr:
-        err_check = parse_antigravity(r.stderr)
+    got = parse_antigravity(stdout)
+    if got["state"] == "unknown" and rc != 0 and stderr:
+        err_check = parse_antigravity(stderr)
         if err_check["state"] != "unknown":
             return err_check, cfg
     return got, cfg

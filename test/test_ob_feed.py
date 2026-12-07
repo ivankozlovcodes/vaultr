@@ -33,6 +33,9 @@ class ScriptError(unittest.TestCase):
     def test_render_falls_back_to_its_own_script_error(self):
         self.assertIn("f?.scriptError ?? this.scriptError", render_src())
 
+    def test_publish_forwards_session_model(self):
+        self.assertIn("model: str(info.model, 80)", main_src())
+
 
 @unittest.skipUnless(NODE, "node is not installed")
 class MainAgentAt(unittest.TestCase):

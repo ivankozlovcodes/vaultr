@@ -65,7 +65,7 @@ const feedData = {
   v: 2,
   providers: PROVIDERS,
   terms: {
-    t1: { provider: "alpha", name: "Main alpha", pid: 101, cwd: "/srv/a", session: "s-1", transcript: "/tx/t1.jsonl", updatedAt: 500, lastTool: { tool: "Read", args: "a.py" } },
+    t1: { provider: "alpha", name: "Main alpha", model: "alpha-pro-2", pid: 101, cwd: "/srv/a", session: "s-1", transcript: "/tx/t1.jsonl", updatedAt: 500, lastTool: { tool: "Read", args: "a.py" } },
     "devbox/t2": { provider: "beta", title: "Remote beta", pid: 202, cwd: "/srv/b", session: "/tx/beta.jsonl", sessionGuess: true },
     t3: { provider: "plain", name: "Plain", session: "/ignored/tx.jsonl" },
   },
@@ -97,6 +97,8 @@ return {
   canQuotaAlpha: ofAlpha.can("quota"),
   canTxPlain: ofPlain.can("transcript"),
   t1Machine: t1.machine,
+  t1Model: t1.model,
+  t2Model: t2.model,
   t2Tx: t2.transcript,
   t2Guess: t2.sessionGuess,
   t3Tx: t3.transcript,
@@ -114,6 +116,8 @@ return {
         self.assertFalse(got["canQuotaAlpha"])
         self.assertFalse(got["canTxPlain"])
         self.assertIsNone(got["t1Machine"])
+        self.assertEqual(got["t1Model"], "alpha-pro-2")
+        self.assertIsNone(got["t2Model"])
         self.assertEqual(got["t2Tx"], "/tx/beta.jsonl")
         self.assertTrue(got["t2Guess"])
         self.assertIsNone(got["t3Tx"])

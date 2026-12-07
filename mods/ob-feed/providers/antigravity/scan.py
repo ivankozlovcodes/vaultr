@@ -5,8 +5,46 @@ from pathlib import Path
 import re
 import sqlite3
 
-AGY_NAMES = ("agy", "antigravity")
-AGY_DIR = os.path.join(HOME, ".gemini", "antigravity-cli")
+def _expand(path):
+    s = str(path or "").strip()
+    if not s:
+        return None
+    if s == "~":
+        return HOME
+    if s.startswith("~/") or s.startswith("~\\"):
+        return os.path.join(HOME, s[2:])
+    return s
+
+
+def _json_file(path):
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+        return data if isinstance(data, dict) else None
+    except (OSError, ValueError):
+        return None
+
+
+def _load_config():
+    app_home = _expand(os.environ.get("HERDR_APP_HOME")) or os.path.join(HOME, ".config", "herdr-app")
+    cfg = _json_file(os.path.join(app_home, "antigravity.json")) or {}
+    state_dir = _expand(os.environ.get("ANTIGRAVITY_CLI_DIR")) or _expand(cfg.get("dir")) or os.path.join(HOME, ".gemini", "antigravity-cli")
+    bin_override = _expand(os.environ.get("ANTIGRAVITY_BIN")) or _expand(cfg.get("bin"))
+    names = ["agy", "antigravity"]
+    for key in ("bins", "apps"):
+        for raw in cfg.get(key) or []:
+            tok = os.path.basename(str(raw).strip()) if isinstance(raw, str) else ""
+            if tok and tok not in names:
+                names.append(tok)
+    if bin_override:
+        base = os.path.basename(bin_override)
+        if base and base not in names:
+            names.append(base)
+    return state_dir, tuple(names)
+
+
+AGY_DIR, AGY_NAMES = _load_config()
+AGY_DIR_NAME = os.path.basename(os.path.normpath(AGY_DIR))
 PRESENCE_DIR = os.path.join(AGY_DIR, "presence")
 SUMMARIES_DB = os.path.join(AGY_DIR, "conversation_summaries.db")
 BRAIN_DIR = os.path.join(AGY_DIR, "brain")
@@ -23,9 +61,16 @@ _LOCK_CACHE = {}
 def match(comm, argv):
     if comm in AGY_NAMES:
         return True
-    for word in (argv or [])[:2]:
+    args = argv or []
+    for word in args[:2]:
         if os.path.basename(str(word)) in AGY_NAMES:
             return True
+    if AGY_DIR_NAME:
+        flag = f"--app_data_dir={AGY_DIR_NAME}"
+        for idx, word in enumerate(args[:6]):
+            s = str(word)
+            if s == flag or (s == "--app_data_dir" and idx + 1 < len(args) and str(args[idx + 1]) == AGY_DIR_NAME):
+                return True
     return False
 
 
@@ -170,6 +215,29 @@ def _transcript_of(cid):
     return p if os.path.isfile(p) else None
 
 
+def _model_of(tx):
+    if not tx:
+        return None
+    for size in (65536, 524288):
+        for line in reversed(tail_lines(tx, size)):
+            if '"model"' not in line:
+                continue
+            try:
+                rec = json.loads(line)
+            except Exception:
+                continue
+            if isinstance(rec, dict):
+                m = rec.get("model")
+                if isinstance(m, str) and m.strip():
+                    return m.strip()
+        try:
+            if os.path.getsize(tx) <= size:
+                break
+        except OSError:
+            break
+    return None
+
+
 def sessions(procs, _all_runs):
     out = {}
     for pid, p in procs.items():
@@ -183,6 +251,7 @@ def sessions(procs, _all_runs):
             continue
         title, updated_at = _summary_of(cid)
         tx = _transcript_of(cid)
+        model = _model_of(tx)
         if updated_at is None and tx:
             try:
                 updated_at = int(os.stat(tx).st_mtime * 1000)
@@ -194,6 +263,7 @@ def sessions(procs, _all_runs):
             "cwd": p.get("cwd") or "",
             "session": cid,
             "name": title,
+            "model": model,
             "transcript": tx,
             "updatedAt": updated_at,
             "agents": [],

@@ -1,10 +1,109 @@
-// Pure quota arithmetic, formatting, stale-cache merging, and generic active session pool matching.
+// Pure quota arithmetic, formatting, stale-cache merging, target resolution, and generic active session pool matching.
 // Zero Herdr/gpui imports and zero provider names so test/ can run it directly under node.
+
+import { followTarget } from "./follow_target.js";
 
 const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const WRAPPERS = new Set(["env", "nice", "ionice", "node", "bun", "npx", "pnpx", "sh", "bash", "zsh"]);
 
 const providerIdOf = (p) => p?.id ?? p?.provider ?? null;
+const machineOfAddr = (addr) => {
+  const s = String(addr ?? "");
+  const i = s.indexOf("/");
+  return i >= 0 ? s.slice(0, i) : null;
+};
+
+export function modelFromLabels(labels, app = null) {
+  if (!labels || typeof labels !== "object") return null;
+  const clean = (v) => {
+    if (typeof v !== "string") return null;
+    const s = v.trim();
+    return s && s.toLowerCase() !== "auto" ? s : null;
+  };
+  const direct = clean(labels.model);
+  if (direct) return direct;
+  const appKey = String(app ?? "").trim().toLowerCase();
+  if (appKey) {
+    const byApp = clean(labels[`${appKey}.model`]);
+    if (byApp) return byApp;
+  }
+  for (const k of Object.keys(labels).sort()) {
+    if (k.endsWith(".model")) {
+      const v = clean(labels[k]);
+      if (v) return v;
+    }
+  }
+  return null;
+}
+
+export function resolveQuotaTarget({
+  focused: f = null,
+  spaces: sp = [],
+  panes: ps = [],
+  terminals: ts = [],
+  agents: ag = [],
+  lastAgent = null,
+  lastAny = null,
+  machineMode = "follow",
+} = {}) {
+  const agentAddrs = new Set((ag ?? []).map((a) => a.address));
+  const isAgentAddr = (addr) => Boolean(addr && agentAddrs.has(addr));
+  const activeSpace = (sp ?? []).find((s) => s.id === f?.space) ?? (sp ?? []).find((s) => s.active) ?? sp?.[0] ?? null;
+  const activeTab = activeSpace?.tabs?.find((x) => x.id === f?.tab)
+    ?? activeSpace?.tabs?.find((x) => x.active)
+    ?? activeSpace?.tabs?.[0]
+    ?? null;
+  const tabPanes = activeTab ? (ps ?? []).filter((p) => p.tab === activeTab.id && p.terminal) : [];
+  const tabAgent = tabPanes.find((p) => p.focused && isAgentAddr(p.terminal))
+    ?? tabPanes.find((p) => isAgentAddr(p.terminal))
+    ?? null;
+  const focusTerminal = f?.terminal && isAgentAddr(f.terminal) ? f.terminal : tabAgent?.terminal ?? null;
+  const focusPane = f?.terminal && isAgentAddr(f.terminal) ? f.pane : tabAgent?.pane ?? null;
+  const focusObj = focusTerminal ? { pane: focusPane, terminal: focusTerminal, agent: true } : null;
+  const rAgent = followTarget({ pinned: null, focused: focusObj, last: lastAgent, terminals: ts, wantAgent: true });
+
+  const focusedTabPane = tabPanes.find((p) => p.focused) ?? tabPanes[0] ?? null;
+  const anyFocusObj = f?.terminal
+    ? { pane: f.pane, terminal: f.terminal, agent: false }
+    : (focusedTabPane ? { pane: focusedTabPane.pane, terminal: focusedTabPane.terminal, agent: false } : null);
+  const rAny = followTarget({ pinned: null, focused: anyFocusObj, last: lastAny, terminals: ts, wantAgent: false });
+
+  // Prefer an agent in the active pane/tab; otherwise follow the active pane/tab's own terminal
+  // rather than sticking to a stale lastAgent from another tab or machine.
+  const activeTerminal = focusTerminal
+    ? (rAgent.terminal ?? rAny.terminal)
+    : (anyFocusObj?.terminal ? rAny.terminal : (rAny.terminal ?? rAgent.terminal));
+  const autoMachine = activeTerminal
+    ? machineOfAddr(activeTerminal)
+    : (activeSpace?.machine ?? null);
+
+  let targetMachine = autoMachine;
+  if (machineMode === "local") targetMachine = null;
+  else if (typeof machineMode === "string" && machineMode.startsWith("remote:")) targetMachine = machineMode.slice(7);
+
+  return {
+    targetMachine,
+    sessionAddr: activeTerminal ?? null,
+    lastAgent: rAgent.last,
+    lastAny: rAny.last,
+  };
+}
+
+export function quotaFetchDue({
+  seeded = false,
+  busy = false,
+  unavailable = false,
+  failedAt = 0,
+  entryAt = null,
+  now = Date.now(),
+  ttl = 5 * 60_000,
+  retry = 60_000,
+} = {}) {
+  if (seeded || busy || unavailable) return false;
+  if (failedAt) return now - failedAt >= retry;
+  if (!entryAt) return true;
+  return now - entryAt >= ttl;
+}
 
 export function quotaLevel(remainingPct) {
   if (remainingPct == null || !Number.isFinite(Number(remainingPct))) return "ok";
@@ -37,11 +136,12 @@ export function mergeMachineQuotas(prevMachine, freshPayload) {
       .filter((p) => providerIdOf(p))
       .map((p) => [providerIdOf(p), p]),
   );
-  const items = incoming
-    .filter(Boolean)
+  const validIncoming = incoming.filter(Boolean);
+  const items = validIncoming
     .map((p) => nextProviderRead(prevById.get(providerIdOf(p)), p));
+  const allUnknown = validIncoming.length > 0 && validIncoming.every((p) => p.state === "unknown");
   return {
-    at: freshPayload?.at ?? prevMachine?.at ?? Date.now(),
+    at: allUnknown ? (prevMachine?.at ?? null) : (freshPayload?.at ?? prevMachine?.at ?? Date.now()),
     items,
     error: freshPayload?.error ?? null,
   };
@@ -76,8 +176,7 @@ export function formatWindow(w, now = Date.now()) {
   const remRaw = w?.remainingPct ?? w?.remaining ?? (usedRaw != null ? 100 - Number(usedRaw) : 100);
   const rawLeft = Number(remRaw);
   const pctLeft = Number.isFinite(rawLeft) ? Math.max(0, Math.min(100, Math.round(rawLeft))) : 100;
-  const rawUsed = Number(usedRaw ?? (100 - pctLeft));
-  const pctUsed = Number.isFinite(rawUsed) ? Math.max(0, Math.min(100, Math.round(rawUsed))) : (100 - pctLeft);
+  const pctUsed = 100 - pctLeft;
   const level = quotaLevel(remRaw ?? pctLeft);
   const resetAt = w?.resetAt ?? w?.resets_at ?? null;
   if (resetAt && resetAt <= now) {
@@ -166,6 +265,53 @@ function windowModelTags(w) {
   return [];
 }
 
+function normModelToken(s) {
+  return String(s ?? "")
+    .replace(/\([^)]*\)/g, " ")
+    .trim()
+    .toLowerCase()
+    .replace(/[\s_]+/g, "-")
+    .replace(/-+/g, "-")
+    .replace(/^-|-$/g, "");
+}
+
+function matchWindowsByModel(windows, rawModel) {
+  const sessionModel = normModelToken(rawModel);
+  if (!sessionModel || sessionModel === "auto") return [];
+  let bestTagLen = 0;
+  const directScored = windows
+    .map((w) => {
+      const tags = windowModelTags(w).map(normModelToken).filter(Boolean);
+      let best = 0;
+      for (const tag of tags) {
+        if (sessionModel.includes(tag) && tag.length > best) best = tag.length;
+      }
+      if (best > bestTagLen) bestTagLen = best;
+      return { w, best };
+    })
+    .filter((x) => x.best > 0);
+  if (bestTagLen > 0) {
+    return directScored.filter((x) => x.best === bestTagLen).map((x) => x.w);
+  }
+  const baseModel = sessionModel.replace(/-(?:max|x?high|medium|low|tiered|default|\d{8})$/, "");
+  if (!baseModel.includes("-") || baseModel.length < 5) return [];
+  let bestVendorLen = 0;
+  const vendorScored = windows
+    .map((w) => {
+      const tags = windowModelTags(w).map(normModelToken).filter(Boolean);
+      let best = 0;
+      for (const tag of tags) {
+        if ((tag === baseModel || tag.endsWith(`-${baseModel}`)) && tag.length > best) best = tag.length;
+      }
+      if (best > bestVendorLen) bestVendorLen = best;
+      return { w, best };
+    })
+    .filter((x) => x.best > 0);
+  return bestVendorLen > 0
+    ? vendorScored.filter((x) => x.best === bestVendorLen).map((x) => x.w)
+    : [];
+}
+
 function windowIdOf(w, idx) {
   return String(w?.id ?? w?.label ?? w?.name ?? idx);
 }
@@ -202,17 +348,12 @@ export function matchSessionPool(providers, session = null, now = Date.now()) {
   const orderedWindows = Array.isArray(provider.windows) ? [...provider.windows] : [];
   let highlight = null;
   if (provider.state === "ok" && orderedWindows.length > 0) {
-    const sessionModel = String(session?.model ?? "").trim().toLowerCase();
-    const matched = sessionModel
-      ? orderedWindows.filter((w) => {
-          const tags = windowModelTags(w);
-          return tags.some((tag) => sessionModel.includes(tag));
-        })
-      : [];
+    const matched = matchWindowsByModel(orderedWindows, session?.model);
     let selectedWindows = matched;
     if (!selectedWindows.length) {
+      // Only fall back to general (all-models) windows; never highlight an unrelated model-scoped pool.
       const general = orderedWindows.filter((w) => windowModelTags(w).length === 0);
-      const tightest = pickTightest(general.length ? general : orderedWindows, now);
+      const tightest = general.length ? pickTightest(general, now) : null;
       if (tightest) selectedWindows = [tightest];
     }
     const selectedSet = new Set(selectedWindows);

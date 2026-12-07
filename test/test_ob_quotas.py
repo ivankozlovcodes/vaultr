@@ -80,6 +80,41 @@ class QuotasJs(unittest.TestCase):
         self.assertEqual(len(errored["items"]), 2)
         self.assertEqual(errored["error"], "ssh down")
 
+        # When every incoming provider fails with state='unknown', keep previous timestamp (or null) so stale
+        # windows are not stamped as fresh and retry cadence is preserved.
+        all_failed = run_node(
+            f"return Q.mergeMachineQuotas({json.dumps(prev)}, "
+            "{at: 3000, items: ["
+            "{id: 'alpha', name: 'Alpha', state: 'unknown', why: 'timed out'},"
+            "{id: 'beta', name: 'Beta', state: 'unknown', why: 'timed out'}"
+            "]});"
+        )
+        self.assertEqual(all_failed["at"], 1000)
+        self.assertEqual(all_failed["items"][0]["state"], "ok")
+        self.assertEqual(all_failed["items"][0]["failed"], "timed out")
+
+        first_failed = run_node(
+            "return Q.mergeMachineQuotas(null, "
+            "{at: 3000, items: [{id: 'alpha', name: 'Alpha', state: 'unknown', why: 'timed out'}]});"
+        )
+        self.assertIsNone(first_failed["at"])
+        self.assertEqual(first_failed["items"][0]["state"], "unknown")
+
+    def test_quota_fetch_due_retries_after_failure_and_respects_seed_and_ttl(self):
+        cases = run_node(
+            "return ["
+            "Q.quotaFetchDue({ seeded: true, entryAt: null, now: 1000 }),"
+            "Q.quotaFetchDue({ busy: true, entryAt: null, now: 1000 }),"
+            "Q.quotaFetchDue({ unavailable: true, entryAt: null, now: 1000 }),"
+            "Q.quotaFetchDue({ failedAt: 1000, entryAt: 1000, now: 31000, ttl: 300000, retry: 60000 }),"
+            "Q.quotaFetchDue({ failedAt: 1000, entryAt: 1000, now: 61000, ttl: 300000, retry: 60000 }),"
+            "Q.quotaFetchDue({ failedAt: 0, entryAt: null, now: 1000, ttl: 300000, retry: 60000 }),"
+            "Q.quotaFetchDue({ failedAt: 0, entryAt: 1000, now: 200000, ttl: 300000, retry: 60000 }),"
+            "Q.quotaFetchDue({ failedAt: 0, entryAt: 1000, now: 301000, ttl: 300000, retry: 60000 })"
+            "];"
+        )
+        self.assertEqual(cases, [False, False, False, False, True, True, False, True])
+
     def test_format_span_and_when(self):
         spans = run_node(
             "return [18*3600000 + 2*60000, 5*3600000, 42*60000, (3*24+4)*3600000, 0].map((x) => Q.formatSpan(x));"
@@ -118,6 +153,16 @@ class QuotasJs(unittest.TestCase):
         )
         self.assertEqual(text_reset["level"], "busy")
         self.assertEqual(text_reset["subLabel"], "Resets soon · 80% used")
+
+        # Halfway decimals (21.5% used / 78.5% left) must sum to 100%, never 101%.
+        half = run_node(
+            f"return Q.formatWindow({{label: '20h', usedPct: 21.5, remainingPct: 78.5, resetAt: {live_at}}}, {now});",
+            tz="UTC",
+        )
+        self.assertEqual(half["pctLeft"], 79)
+        self.assertEqual(half["pctUsed"], 21)
+        self.assertEqual(half["pctLeft"] + half["pctUsed"], 100)
+        self.assertIn("21% used", half["subLabel"])
 
     def test_match_session_pool_uses_provider_and_generic_metadata(self):
         now = 1_700_000_000_000
@@ -182,6 +227,135 @@ class QuotasJs(unittest.TestCase):
         self.assertIsNone(shell_res["highlight"])
         self.assertEqual(shell_res["providerOrder"], ["other", "alpha"])
 
+    def test_match_session_pool_does_not_highlight_unrelated_model_pool_without_general_window(self):
+        now = 1_700_000_000_000
+        providers = [
+            {
+                "id": "other",
+                "provider": "other",
+                "name": "Other CLI",
+                "state": "ok",
+                "match": {"apps": ["other"], "bins": ["other"], "models": ["other-"]},
+                "windows": [{"id": "5h", "label": "5h", "usedPct": 10, "remainingPct": 90, "resetAt": now + 3600_000}],
+            },
+            {
+                "id": "multi",
+                "provider": "multi",
+                "name": "Multi CLI",
+                "state": "ok",
+                "match": {"apps": ["multi", "cli"], "bins": ["multi", "cli"], "models": ["multi-"]},
+                "windows": [
+                    {"id": "pro-next", "label": "Pro Next (20h)", "usedPct": 4, "remainingPct": 96,
+                     "models": ["multi pro next", "multi-pro-next"], "resetAt": now + 3600_000},
+                    {"id": "flash-next", "label": "Flash Next (20h)", "usedPct": 24, "remainingPct": 76,
+                     "models": ["multi flash next", "multi-flash-next"], "resetAt": now + 1800_000},
+                    {"id": "flash-std", "label": "Flash (20h)", "usedPct": 2, "remainingPct": 98,
+                     "models": ["multi flash", "multi-flash"], "resetAt": now + 3600_000},
+                    {"id": "flash-lite", "label": "Flash Lite (20h)", "usedPct": 0, "remainingPct": 100,
+                     "models": ["multi flash lite", "multi-flash-lite"], "resetAt": now + 3600_000},
+                    {"id": "third-party", "label": "Third-Party (20h)", "usedPct": 5, "remainingPct": 95,
+                     "models": ["vendor modelx 5.2", "vendor-modelx-5.2"], "resetAt": now + 3600_000},
+                ],
+            },
+        ]
+        # Unknown, empty, router ("auto"), or unmatched model on a provider with ONLY model-scoped pools
+        # must NOT falsely mark the tightest pool (flash-next) active.
+        for model in (None, "", "auto", "unlisted-model-9"):
+            with self.subTest(model=model):
+                unknown = run_node(
+                    f"const r = Q.matchSessionPool({json.dumps(providers)}, {{app: 'multi', model: {json.dumps(model)}}}, {now});"
+                    "return { activeProviderId: r.activeProviderId, keys: [...r.activeWindowKeys], highlight: r.highlight, "
+                    "providerOrder: r.orderedProviders.map(p => p.id), winOrder: r.orderedProviders[0].windows.map(w => w.id) };"
+                )
+                self.assertEqual(unknown["activeProviderId"], "multi")
+                self.assertEqual(unknown["keys"], [])
+                self.assertIsNone(unknown["highlight"])
+                self.assertEqual(unknown["providerOrder"], ["multi", "other"])
+                self.assertEqual(unknown["winOrder"], ["pro-next", "flash-next", "flash-std", "flash-lite", "third-party"])
+
+        # Vendor-stripped model with effort/tier suffix matches third-party even when another pool has lower remaining %
+        # and even when cached tags still include the vendor prefix only.
+        for model in ("modelx-5.2-medium", "modelx-5.2-max", "Vendor ModelX 5.2 (Medium)"):
+            with self.subTest(model=model):
+                matched = run_node(
+                    f"const r = Q.matchSessionPool({json.dumps(providers)}, {{app: 'cli', model: {json.dumps(model)}}}, {now});"
+                    "return { keys: [...r.activeWindowKeys], highlightWin: r.highlight?.window?.id, "
+                    "modelLabel: r.highlight?.modelLabel, firstWin: r.orderedProviders[0].windows[0].id };"
+                )
+                self.assertEqual(matched["keys"], ["multi:third-party"])
+                self.assertEqual(matched["highlightWin"], "third-party")
+                self.assertEqual(matched["modelLabel"], model)
+                self.assertEqual(matched["firstWin"], "third-party")
+
+        # More specific model tag ("multi-flash-lite") beats shorter prefix ("multi-flash").
+        specific = run_node(
+            f"const r = Q.matchSessionPool({json.dumps(providers)}, {{app: 'multi', model: 'multi-flash-lite-high'}}, {now});"
+            "return { keys: [...r.activeWindowKeys], highlightWin: r.highlight?.window?.id };"
+        )
+        self.assertEqual(specific["keys"], ["multi:flash-lite"])
+        self.assertEqual(specific["highlightWin"], "flash-lite")
+
+    def test_model_from_labels_reads_generic_and_prefixed_model_labels(self):
+        got = run_node(
+            "return ["
+            "Q.modelFromLabels({ model: 'direct-1', 'alpha.model': 'other' }, 'alpha'),"
+            "Q.modelFromLabels({ 'alpha.model': 'modelx-5.2-medium' }, 'alpha'),"
+            "Q.modelFromLabels({ 'alpha.model': 'modelx-5.2-medium' }, 'cli'),"
+            "Q.modelFromLabels({ 'alpha.model': 'auto' }, 'alpha'),"
+            "Q.modelFromLabels({ 'alpha.model': '  ' }, 'alpha'),"
+            "Q.modelFromLabels(null, 'alpha')"
+            "];"
+        )
+        self.assertEqual(got, ["direct-1", "modelx-5.2-medium", "modelx-5.2-medium", None, None, None])
+
+    def test_resolve_quota_target_follows_focused_remote_terminal_over_stale_local_agent(self):
+        res = run_node(
+            "const state = {"
+            "  focused: { space: 'host-a/sp1', tab: 'host-a/tb1', pane: 'host-a/p1', terminal: 'host-a/t9' },"
+            "  spaces: ["
+            "    { id: 'sp-loc', active: false, machine: null, tabs: [{ id: 'tb-loc', active: true }] },"
+            "    { id: 'host-a/sp1', active: true, machine: 'host-a', tabs: [{ id: 'host-a/tb1', active: true }] },"
+            "  ],"
+            "  panes: ["
+            "    { pane: 'p-loc', tab: 'tb-loc', terminal: 't2', focused: false, app: 'runner' },"
+            "    { pane: 'host-a/p1', tab: 'host-a/tb1', terminal: 'host-a/t9', focused: true, app: null, program: { key: 'program', name: 'cli', agent: false } },"
+            "  ],"
+            "  terminals: ["
+            "    { address: 't2', state: 'live', program: { key: 'agent', name: 'runner', agent: true } },"
+            "    { address: 'host-a/t9', state: 'live', program: { key: 'program', name: 'cli', agent: false } },"
+            "  ],"
+            "  agents: [{ address: 't2', app: 'runner' }],"
+            "  lastAgent: 't2',"
+            "  lastAny: 't2',"
+            "  machineMode: 'follow',"
+            "};"
+            "return Q.resolveQuotaTarget(state);"
+        )
+        self.assertEqual(res["targetMachine"], "host-a")
+        self.assertEqual(res["sessionAddr"], "host-a/t9")
+        self.assertEqual(res["lastAny"], "host-a/t9")
+
+        sibling = run_node(
+            "return Q.resolveQuotaTarget({"
+            "  focused: { space: 'host-a/sp1', tab: 'host-a/tb1', pane: 'host-a/p-sh', terminal: 'host-a/t-sh' },"
+            "  spaces: [{ id: 'host-a/sp1', active: true, machine: 'host-a', tabs: [{ id: 'host-a/tb1', active: true }] }],"
+            "  panes: ["
+            "    { pane: 'host-a/p-ag', tab: 'host-a/tb1', terminal: 'host-a/t-ag', focused: false },"
+            "    { pane: 'host-a/p-sh', tab: 'host-a/tb1', terminal: 'host-a/t-sh', focused: true },"
+            "  ],"
+            "  terminals: ["
+            "    { address: 'host-a/t-ag', state: 'live' },"
+            "    { address: 'host-a/t-sh', state: 'live' },"
+            "  ],"
+            "  agents: [{ address: 'host-a/t-ag' }],"
+            "  lastAgent: null,"
+            "  lastAny: null,"
+            "  machineMode: 'follow',"
+            "});"
+        )
+        self.assertEqual(sibling["targetMachine"], "host-a")
+        self.assertEqual(sibling["sessionAddr"], "host-a/t-ag")
+
 
 class MainJsWiring(unittest.TestCase):
     def test_mod_manifest_and_gpui_safety(self):
@@ -210,12 +384,21 @@ class MainJsWiring(unittest.TestCase):
 
     def test_resolve_target_follows_active_tab_without_sticky_inspect(self):
         src = _read_text(MAIN_JS)
+        qsrc = _read_text(QUOTAS_JS)
         self.assertNotIn('shared("ob.inspect")', src)
-        self.assertIn("pinned: null", src)
+        self.assertIn("pinned: null", qsrc)
         body = src[src.index("  resolveTarget() {"):src.index("  shouldFetch(machine, now) {")]
-        self.assertIn("tabAgent", body)
-        self.assertIn("isAgentAddr", body)
+        self.assertIn("resolveQuotaTarget(", body)
+        self.assertIn("modelFromLabels(", body)
+        self.assertIn("psess?.model", body)
         self.assertIn("provider.session(addr)", body)
+        self.assertIn("tabAgent", qsrc)
+        self.assertIn("isAgentAddr", qsrc)
+        fetch_body = src[src.index("  fetch(machine, cx, force = false) {"):src.index("  setMachineMode(")]
+        self.assertIn("this.seedGen !== gen", fetch_body)
+        self.assertIn("finally {", fetch_body)
+        should_body = src[src.index("  shouldFetch(machine, now) {"):src.index("  fetch(machine, cx, force = false) {")]
+        self.assertIn("quotaFetchDue(", should_body)
 
     def test_ob_quotas_has_no_provider_names_or_python_runner(self):
         with open(Path(ROOT, "mods", "ob-feed", "providers", "index.json"), encoding="utf-8") as f:

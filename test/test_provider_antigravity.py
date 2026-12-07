@@ -77,8 +77,10 @@ def _assemble(mode):
     return res.stdout
 
 
-def _run_py(script_text, args, home):
+def _run_py(script_text, args, home, extra_env=None):
     env = dict(os.environ, HOME=str(home))
+    if extra_env:
+        env.update(extra_env)
     res = subprocess.run(
         [sys.executable, "-I", "-c", script_text, *[str(a) for a in args]],
         capture_output=True,
@@ -148,9 +150,11 @@ class AntigravityBoundaries(unittest.TestCase):
                     for node in ast.walk(ast.parse(src)):
                         if isinstance(node, ast.Constant) and isinstance(node.value, str):
                             found.update(str_dot.findall(node.value))
-                self.assertTrue(found.issubset(allowed_dots), f"unexpected dot-folder token(s) in {p.name}: {sorted(found)}")
-                self.assertNotIn("os.environ", src)
-                self.assertNotIn("getenv", src)
+                file_allowed = allowed_dots | ({".config"} if p.name == "scan.py" else set())
+                self.assertTrue(found.issubset(file_allowed), f"unexpected dot-folder token(s) in {p.name}: {sorted(found)}")
+                if p.name != "scan.py":
+                    self.assertNotIn("os.environ", src)
+                    self.assertNotIn("getenv", src)
                 self.assertNotIn("label", src.lower())
                 self.assertNotIn("conversations", src)
         scan_src = _read_text(AGY_DIR / "scan.py")
@@ -303,6 +307,56 @@ class AntigravityIdentityAndTitles(unittest.TestCase):
         self.assertEqual(res_bad_db["errors"], [])
         self.assertIsNone(res_bad_db["terms"]["t_baddb"]["name"])
         self.assertEqual(res_bad_db["terms"]["t_baddb"]["updatedAt"], 1700000123000)
+
+    def test_config_overrides_and_transcript_model_extraction(self):
+        app_home = self.root / "app"
+        app_home.mkdir(parents=True)
+        custom_dir = self.home / ".gemini" / "custom-agy"
+        (custom_dir / "presence").mkdir(parents=True)
+        (app_home / "antigravity.json").write_text(json.dumps({
+            "dir": str(custom_dir),
+            "bin": "/opt/custom/bin/runner-cli",
+            "apps": ["custom-agent"],
+            "bins": ["runner-cli", "custom-agent"],
+        }), encoding="utf-8")
+        _make_summaries_db(custom_dir / "conversation_summaries.db", [
+            (CID_1, "Custom config session", "2026-11-18T14:00:00Z"),
+        ])
+        tx1 = custom_dir / "brain" / CID_1 / ".system_generated" / "logs" / "transcript.jsonl"
+        tx1.parent.mkdir(parents=True)
+        tx1.write_text("\n".join([
+            json.dumps({"step_index": 0, "source": "USER_EXPLICIT", "type": "USER_INPUT", "content": "hi"}),
+            json.dumps({"step_index": 1, "source": "MODEL", "type": "PLANNER_RESPONSE", "model": "gemini-old", "content": "a"}),
+            json.dumps({"step_index": 2, "source": "MODEL", "type": "PLANNER_RESPONSE", "model": "modelx-5.2-medium", "content": "b"}),
+            json.dumps({"step_index": 3, "source": "MODEL", "type": "GENERIC", "content": "tool out"}),
+        ]) + "\n", encoding="utf-8")
+        lock1 = custom_dir / "presence" / f"{CID_1}.lock"
+        with open(lock1, "wb"):
+            pass
+
+        extra_env = {"HERDR_APP_HOME": str(app_home)}
+        proc_dir = self.root / "proc_cfg"
+        _write_fake_proc(proc_dir, 950001, "runner-cli", ["/opt/custom/bin/runner-cli"], "t_cfg_ok", "/srv/work", fd_targets=[str(lock1)])
+        _write_fake_proc(proc_dir, 950002, "runner-cli", ["/opt/custom/bin/runner-cli"], "t_cfg_nolock", "/srv/work", fd_targets=[])
+        res_linux = _run_py(self.scanner, [json.dumps({"procRoot": str(proc_dir)})], self.home, extra_env=extra_env)
+        self.assertEqual(res_linux["errors"], [])
+        self.assertEqual(sorted(res_linux["terms"].keys()), ["t_cfg_ok"])
+        row = res_linux["terms"]["t_cfg_ok"]
+        self.assertEqual(row["provider"], "antigravity")
+        self.assertEqual(row["name"], "Custom config session")
+        self.assertEqual(row["model"], "modelx-5.2-medium")
+        self.assertEqual(row["transcript"], str(tx1))
+
+        ps_out = {
+            "list": "  950003 Sat Nov 14 10:41:08 2026 inner-bin       /var/tmp/inner-bin --app_data_dir=custom-agy\n",
+            "env": "950003 inner-bin HC_TERMINAL_ID=t_cfg_mac\n",
+            "cwd": "p950003\nfcwd\nn/srv/mac\n",
+            "lsof": f"p950003\nf4\nn{lock1}\n",
+        }
+        res_mac = _run_py(self.scanner, [json.dumps({"psOutput": ps_out})], self.home, extra_env=extra_env)
+        self.assertEqual(res_mac["errors"], [])
+        self.assertEqual(sorted(res_mac["terms"].keys()), ["t_cfg_mac"])
+        self.assertEqual(res_mac["terms"]["t_cfg_mac"]["model"], "modelx-5.2-medium")
 
 
 class AntigravityReaderUnitTests(unittest.TestCase):
@@ -775,6 +829,93 @@ class AntigravityQuota(unittest.TestCase):
                 self.assertEqual(len(out["windows"]), 1)
                 self.assertEqual(out["windows"][0]["remainingPct"], 60.0)
                 self.assertIn("custom-cli", out["match"]["bins"])
+
+    def test_parse_groups_emits_vendor_stripped_and_codename_model_tags(self):
+        payload = {
+            "status": "SUCCESS",
+            "command": {
+                "name": "usage",
+                "data": {
+                    "groups": [
+                        {
+                            "name": "Third-Party Models",
+                            "description": "Models within this group: Vendor ModelX 5.2 (Max), Vendor ModelX 5.2 (Medium), Vendor ModelY 5.5 (High)",
+                            "buckets": [{"id": "3p-20h", "window": "20h", "remaining_fraction": 0.92}],
+                        },
+                        {
+                            "name": "Codename Flash",
+                            "description": "Models within this group: Gemini 4 Starlight (High), Gemini 4 Starlight (Medium)",
+                            "buckets": [{"id": "starlight-20h", "window": "20h", "remaining_fraction": 0.98}],
+                        },
+                        {
+                            "name": "Standard Tiers",
+                            "description": "Models within this group: Gemini 2.5 Flash, Gemini 2.5 Pro",
+                            "buckets": [{"id": "std-20h", "window": "20h", "remaining_fraction": 0.95}],
+                        },
+                    ],
+                },
+            },
+        }
+        got = self.qpy.parse_antigravity(json.dumps(payload))
+        self.assertEqual(got["state"], "ok")
+        by_id = {w["id"]: w["models"] for w in got["windows"]}
+        self.assertIn("vendor-modelx-5.2", by_id["3p-20h"])
+        self.assertIn("modelx-5.2", by_id["3p-20h"])
+        self.assertIn("modely-5.5", by_id["3p-20h"])
+        self.assertIn("gemini-4-starlight", by_id["starlight-20h"])
+        self.assertIn("starlight", by_id["starlight-20h"])
+        self.assertIn("gemini-2.5-flash", by_id["std-20h"])
+        self.assertNotIn("flash", by_id["std-20h"])
+        self.assertNotIn("pro", by_id["std-20h"])
+
+    def test_timeout_kills_process_group_and_returns_unknown(self):
+        import time
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+            state_dir = tmp / "state"
+            state_dir.mkdir(parents=True)
+            app_home = tmp / "app"
+            app_home.mkdir(parents=True)
+            pid_file = tmp / "child.pid"
+            bin_path = tmp / "bin" / "slow-cli"
+            self._make_exec(
+                bin_path,
+                "#!/bin/sh\n# remaining_fraction cloud_code_endpoint\n"
+                f"sleep 30 &\necho $! > {pid_file}\nwait\n",
+            )
+            (app_home / "antigravity.json").write_text(json.dumps({
+                "dir": str(state_dir),
+                "bin": str(bin_path),
+                "name": "Slow CLI",
+            }), encoding="utf-8")
+            env = {"PATH": "/usr/bin:/bin", "HOME": str(tmp), "HERDR_APP_HOME": str(app_home)}
+            with mock.patch.dict(os.environ, env, clear=True), \
+                 mock.patch.object(self.qpy, "HOME", str(tmp)), \
+                 mock.patch.object(self.qpy, "PATHS", []), \
+                 mock.patch.object(self.qpy, "CMD_TIMEOUT", 0.4):
+                out = self.qpy.collect_quota({})
+            self.assertEqual(out["state"], "unknown")
+            self.assertIn("too long", out["why"])
+            self.assertTrue(pid_file.is_file(), "wrapper did not spawn child process")
+            child_pid = int(pid_file.read_text(encoding="utf-8").strip())
+            # Child process in the timed-out process group must be terminated (no orphan sleep left behind).
+            alive = True
+            for _ in range(20):
+                try:
+                    os.kill(child_pid, 0)
+                    time.sleep(0.05)
+                except ProcessLookupError:
+                    alive = False
+                    break
+                except PermissionError:
+                    alive = False
+                    break
+            if alive:
+                try:
+                    os.kill(child_pid, 9)
+                except OSError:
+                    pass
+            self.assertFalse(alive, f"grandchild process {child_pid} leaked after quota timeout")
 
 
 if __name__ == "__main__":
