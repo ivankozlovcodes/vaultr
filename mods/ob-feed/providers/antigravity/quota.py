@@ -9,9 +9,12 @@ import shutil
 import signal
 import subprocess
 import sys
+import threading
 import time
 
 CMD_TIMEOUT = 45
+MODELS_TIMEOUT = 30
+MODELS_CACHE_TTL_MS = 24 * 3600 * 1000
 
 HOME = os.path.expanduser("~")
 PATHS = [
@@ -25,6 +28,9 @@ ANSI_RE = re.compile(r"\x1b(?:\[[0-9;?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\
 ISO_TS_RE = re.compile(
     r"^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2}:\d{2})(?:\.(\d+))?\s*(Z|[+-]\d{2}:?\d{2})?"
 )
+_MODEL_LINE_RE = re.compile(r"^([A-Za-z0-9][A-Za-z0-9._:/-]*)(?:\t+|\s{2,})(.+)$")
+_DISPLAY_EFFORT_RE = re.compile(r"\s*\((?:x?high|medium|low|max)\)\s*$", re.I)
+_ID_EFFORT_RE = re.compile(r"-(?:x?high|medium|low|max)$", re.I)
 
 _AGY_PATH_TOKENS = ("antigravity", "antigravity-cli")
 _AGY_BYTE_MARKERS = (
@@ -75,6 +81,7 @@ def _load_config():
     extra_apps = [str(x).strip() for x in (cfg.get("apps") or []) if isinstance(x, str) and x.strip()]
     extra_bins = [str(x).strip() for x in (cfg.get("bins") or []) if isinstance(x, str) and x.strip()]
     return {
+        "app_home": app_home,
         "dir": state_dir,
         "bin": bin_override,
         "name": name,
@@ -300,9 +307,146 @@ def _parse_groups(groups):
             elif isinstance(reset_raw, str) and reset_raw.strip():
                 w["resets"] = reset_raw.strip()[:60]
             if models:
-                w["models"] = models
+                w["models"] = list(models)
             windows.append(w)
     return windows
+
+
+def parse_models_output(stdout):
+    raw = str(stdout or "").replace("\r\n", "\n")
+    out = {}
+    for line in raw.split("\n"):
+        cleaned = ""
+        for seg in line.split("\r"):
+            cand = ANSI_RE.sub("", seg).strip()
+            if cand:
+                cleaned = cand
+        if not cleaned:
+            continue
+        m = _MODEL_LINE_RE.match(cleaned)
+        if not m:
+            continue
+        model_id = m.group(1).strip()
+        display_raw = m.group(2).strip()
+        display = _DISPLAY_EFFORT_RE.sub("", display_raw).strip()
+        if model_id and display:
+            out[model_id] = display
+    return out
+
+
+def enrich_windows_with_models(windows, model_map):
+    if not isinstance(windows, list) or not isinstance(model_map, dict) or not model_map:
+        return windows
+    entries = []
+    for raw_id, raw_disp in model_map.items():
+        mid = str(raw_id or "").strip().lower()
+        disp = str(raw_disp or "").strip()
+        if not mid or not disp:
+            continue
+        d1 = _DISPLAY_EFFORT_RE.sub("", disp).strip().lower()
+        d2 = re.sub(r"\([^)]*\)", "", disp).strip().lower()
+        keys = set()
+        for d in (d1, d2):
+            if d:
+                keys.add(d)
+                keys.add(re.sub(r"\s+", "-", d))
+        if not keys:
+            continue
+        base_id = _ID_EFFORT_RE.sub("", mid)
+        if not base_id or base_id == mid or base_id in _GENERIC_MODEL_TIERS or (len(base_id) < 4 and "-" not in base_id):
+            base_id = None
+        entries.append((keys, mid, base_id))
+    if not entries:
+        return windows
+    for w in windows:
+        if not isinstance(w, dict):
+            continue
+        existing = w.get("models")
+        if not isinstance(existing, list) or not existing:
+            continue
+        models = list(existing)
+        seen = set()
+        tag_set = set()
+        for t in models:
+            norm = str(t or "").strip().lower()
+            if norm:
+                seen.add(norm)
+                tag_set.add(norm)
+                tag_set.add(re.sub(r"\s+", "-", norm))
+        for keys, mid, base_id in entries:
+            if not (keys & tag_set):
+                continue
+            if mid not in seen:
+                seen.add(mid)
+                models.append(mid)
+            if base_id and base_id not in seen:
+                seen.add(base_id)
+                models.append(base_id)
+        w["models"] = models
+    return windows
+
+
+def _models_cache_path(cfg):
+    app_home = (cfg or {}).get("app_home")
+    if not app_home:
+        return None
+    return os.path.join(app_home, "data", "ob-quotas", "antigravity-models.json")
+
+
+def _binary_sig(binary):
+    try:
+        real = os.path.realpath(binary)
+    except OSError:
+        real = str(binary)
+    try:
+        mtime = int(os.stat(real).st_mtime)
+    except OSError:
+        mtime = None
+    return real, mtime
+
+
+def _read_models_cache(cache_path, binary):
+    if not cache_path:
+        return None
+    data = _json_file(cache_path)
+    if not data:
+        return None
+    real, mtime = _binary_sig(binary)
+    if data.get("bin") != real or data.get("mtime") != mtime:
+        return None
+    at = data.get("at")
+    if not isinstance(at, (int, float)) or isinstance(at, bool):
+        return None
+    if (now_ms() - int(at)) >= MODELS_CACHE_TTL_MS:
+        return None
+    models = data.get("models")
+    if not isinstance(models, dict) or not models:
+        return None
+    return {str(k): str(v) for k, v in models.items() if isinstance(k, str) and isinstance(v, str)}
+
+
+def _write_models_cache(cache_path, binary, model_map):
+    if not cache_path or not isinstance(model_map, dict) or not model_map:
+        return
+    real, mtime = _binary_sig(binary)
+    payload = {
+        "bin": real,
+        "mtime": mtime,
+        "at": now_ms(),
+        "models": model_map,
+    }
+    tmp_path = f"{cache_path}.{os.getpid()}.tmp"
+    try:
+        os.makedirs(os.path.dirname(cache_path), exist_ok=True)
+        with open(tmp_path, "w", encoding="utf-8") as f:
+            json.dump(payload, f, ensure_ascii=False)
+        os.replace(tmp_path, cache_path)
+    except OSError:
+        try:
+            if os.path.exists(tmp_path):
+                os.unlink(tmp_path)
+        except OSError:
+            pass
 
 
 def _parse_tsv_response(text):
@@ -398,8 +542,36 @@ def _resolve_binary(cfg):
     return which("agy") or which("antigravity")
 
 
-def _run_command(command, env, timeout):
+def _kill_proc(proc, use_pg):
+    if use_pg:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+            return
+        except OSError:
+            pass
+    try:
+        proc.kill()
+    except OSError:
+        pass
+
+
+def _cancel_proc(cancel_state):
+    if not cancel_state:
+        return
+    with cancel_state["lock"]:
+        cancel_state["cancelled"] = True
+        proc = cancel_state.get("proc")
+        use_pg = bool(cancel_state.get("use_pg"))
+    if proc is not None:
+        _kill_proc(proc, use_pg)
+
+
+def _run_command(command, env, timeout, cancel_state=None):
     use_pg = os.name != "nt" and hasattr(os, "killpg")
+    if cancel_state is not None:
+        with cancel_state["lock"]:
+            if cancel_state["cancelled"]:
+                return -1, "", ""
     with subprocess.Popen(
         command,
         stdin=subprocess.DEVNULL,
@@ -409,19 +581,35 @@ def _run_command(command, env, timeout):
         env=env,
         start_new_session=use_pg,
     ) as proc:
+        if cancel_state is not None:
+            with cancel_state["lock"]:
+                if cancel_state["cancelled"]:
+                    _kill_proc(proc, use_pg)
+                else:
+                    cancel_state["proc"] = proc
+                    cancel_state["use_pg"] = use_pg
         try:
             stdout, stderr = proc.communicate(timeout=timeout)
             return proc.returncode, stdout, stderr
         except subprocess.TimeoutExpired:
-            if use_pg:
-                try:
-                    os.killpg(proc.pid, signal.SIGKILL)
-                except OSError:
-                    proc.kill()
-            else:
-                proc.kill()
+            _kill_proc(proc, use_pg)
             proc.communicate()
             raise
+        finally:
+            if cancel_state is not None:
+                with cancel_state["lock"]:
+                    cancel_state["proc"] = None
+
+
+def _fetch_models_cli(binary, env, timeout, cancel_state):
+    command = _quiet([binary, "models"])
+    try:
+        rc, stdout, _stderr = _run_command(command, env, timeout, cancel_state=cancel_state)
+    except (subprocess.TimeoutExpired, OSError):
+        return {}
+    if rc != 0:
+        return {}
+    return parse_models_output(stdout)
 
 
 def antigravity():
@@ -433,18 +621,50 @@ def antigravity():
         return None, cfg
     command = _quiet([binary, "-p", "/usage", "--output-format", "json"])
     env = dict(os.environ, TZ="UTC")
+    cache_path = _models_cache_path(cfg)
+    cached_models = _read_models_cache(cache_path, binary)
+    models_out = [cached_models]
+    models_thread = None
+    cancel_state = None
+    if cached_models is None:
+        cancel_state = {"lock": threading.Lock(), "cancelled": False, "proc": None, "use_pg": False}
+        models_timeout = min(CMD_TIMEOUT, MODELS_TIMEOUT)
+
+        def _worker():
+            models_out[0] = _fetch_models_cli(binary, env, models_timeout, cancel_state)
+
+        models_thread = threading.Thread(target=_worker)
+        models_thread.start()
     try:
-        rc, stdout, stderr = _run_command(command, env, CMD_TIMEOUT)
-    except subprocess.TimeoutExpired:
-        return {"state": "unknown", "why": "Antigravity took too long to answer"}, cfg
-    except OSError:
-        return {"state": "unknown", "why": "Couldn't run Antigravity"}, cfg
-    got = parse_antigravity(stdout)
-    if got["state"] == "unknown" and rc != 0 and stderr:
-        err_check = parse_antigravity(stderr)
-        if err_check["state"] != "unknown":
-            return err_check, cfg
-    return got, cfg
+        try:
+            rc, stdout, stderr = _run_command(command, env, CMD_TIMEOUT)
+        except subprocess.TimeoutExpired:
+            _cancel_proc(cancel_state)
+            return {"state": "unknown", "why": "Antigravity took too long to answer"}, cfg
+        except OSError:
+            _cancel_proc(cancel_state)
+            return {"state": "unknown", "why": "Couldn't run Antigravity"}, cfg
+        got = parse_antigravity(stdout)
+        if got["state"] == "unknown" and rc != 0 and stderr:
+            err_check = parse_antigravity(stderr)
+            if err_check["state"] != "unknown":
+                _cancel_proc(cancel_state)
+                return err_check, cfg
+        if got.get("state") != "ok":
+            _cancel_proc(cancel_state)
+            return got, cfg
+        if models_thread is not None:
+            models_thread.join()
+            models_thread = None
+            if models_out[0]:
+                _write_models_cache(cache_path, binary, models_out[0])
+        if models_out[0]:
+            enrich_windows_with_models(got.get("windows"), models_out[0])
+        return got, cfg
+    finally:
+        if models_thread is not None:
+            _cancel_proc(cancel_state)
+            models_thread.join()
 
 
 def _build_match(cfg):

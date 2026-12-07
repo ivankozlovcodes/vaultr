@@ -277,11 +277,14 @@ function normModelToken(s) {
 
 function matchWindowsByModel(windows, rawModel) {
   const sessionModel = normModelToken(rawModel);
-  if (!sessionModel || sessionModel === "auto") return [];
+  if (!sessionModel) return [];
+  if (sessionModel === "auto") {
+    return windows.filter((w) => windowModelTags(w).map(normModelToken).includes("auto"));
+  }
   let bestTagLen = 0;
   const directScored = windows
     .map((w) => {
-      const tags = windowModelTags(w).map(normModelToken).filter(Boolean);
+      const tags = windowModelTags(w).map(normModelToken).filter((t) => t && t !== "auto");
       let best = 0;
       for (const tag of tags) {
         if (sessionModel.includes(tag) && tag.length > best) best = tag.length;
@@ -298,7 +301,7 @@ function matchWindowsByModel(windows, rawModel) {
   let bestVendorLen = 0;
   const vendorScored = windows
     .map((w) => {
-      const tags = windowModelTags(w).map(normModelToken).filter(Boolean);
+      const tags = windowModelTags(w).map(normModelToken).filter((t) => t && t !== "auto");
       let best = 0;
       for (const tag of tags) {
         if ((tag === baseModel || tag.endsWith(`-${baseModel}`)) && tag.length > best) best = tag.length;

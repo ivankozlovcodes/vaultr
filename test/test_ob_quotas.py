@@ -295,6 +295,100 @@ class QuotasJs(unittest.TestCase):
         self.assertEqual(specific["keys"], ["multi:flash-lite"])
         self.assertEqual(specific["highlightWin"], "flash-lite")
 
+    def test_match_session_pool_matches_dynamic_cli_ids_and_explicit_auto_only(self):
+        now = 1_700_000_000_000
+        providers = [
+            {
+                "id": "multi",
+                "provider": "multi",
+                "name": "Multi CLI",
+                "state": "ok",
+                "match": {"apps": ["multi", "cli"], "bins": ["multi", "cli"], "models": ["gemini-"]},
+                "windows": [
+                    {
+                        "id": "pro-next",
+                        "label": "Gemini Pro Next (20h)",
+                        "usedPct": 5,
+                        "remainingPct": 95,
+                        "models": [
+                            "gemini pro next",
+                            "gemini-pro-next",
+                            "gemini pro orchestrator",
+                            "gemini-pro-orchestrator",
+                            "auto",
+                            "gemini-pro-coordinator",
+                        ],
+                        "resetAt": now + 3600_000,
+                    },
+                    {
+                        "id": "flash",
+                        "label": "Gemini Flash (20h)",
+                        "usedPct": 2,
+                        "remainingPct": 98,
+                        "models": [
+                            "gemini 4 starlight",
+                            "gemini-4-starlight",
+                            "starlight",
+                            "starlight-l-tf-high",
+                            "starlight-l-tf",
+                        ],
+                        "resetAt": now + 3600_000,
+                    },
+                    {
+                        "id": "third-party",
+                        "label": "Third-Party Models (20h)",
+                        "usedPct": 28,
+                        "remainingPct": 72,
+                        "models": [
+                            "vendor modelx 5.2",
+                            "vendor-modelx-5.2",
+                            "modelx-5.2",
+                            "modelx-5.2-medium",
+                        ],
+                        "resetAt": now + 3600_000,
+                    },
+                ],
+            },
+        ]
+
+        # Explicit CLI model IDs and explicit "auto" tag match their exact pool.
+        for model, want_win in (
+            ("gemini-pro-coordinator", "pro-next"),
+            ("auto", "pro-next"),
+            ("starlight-l-tf-high", "flash"),
+            ("starlight-l-tf-medium", "flash"),
+            ("modelx-5.2-medium", "third-party"),
+        ):
+            with self.subTest(model=model):
+                res = run_node(
+                    f"const r = Q.matchSessionPool({json.dumps(providers)}, {{app: 'cli', model: {json.dumps(model)}}}, {now});"
+                    "return { keys: [...r.activeWindowKeys], highlightWin: r.highlight?.window?.id };"
+                )
+                self.assertEqual(res["keys"], [f"multi:{want_win}"])
+                self.assertEqual(res["highlightWin"], want_win)
+
+        # "auto" tag must be exact-token ONLY: unrelated models containing "auto" or unknown models never highlight.
+        for model in ("auto-pilot", "autonomous-v1", "unknown-model-xyz"):
+            with self.subTest(no_match_model=model):
+                res = run_node(
+                    f"const r = Q.matchSessionPool({json.dumps(providers)}, {{app: 'cli', model: {json.dumps(model)}}}, {now});"
+                    "return { keys: [...r.activeWindowKeys], highlight: r.highlight };"
+                )
+                self.assertEqual(res["keys"], [])
+                self.assertIsNone(res["highlight"])
+
+        # When NO window explicitly lists "auto", sessionModel === "auto" still produces no highlight.
+        no_auto_providers = json.loads(json.dumps(providers))
+        no_auto_providers[0]["windows"][0]["models"] = [
+            t for t in no_auto_providers[0]["windows"][0]["models"] if t != "auto"
+        ]
+        no_auto = run_node(
+            f"const r = Q.matchSessionPool({json.dumps(no_auto_providers)}, {{app: 'cli', model: 'auto'}}, {now});"
+            "return { keys: [...r.activeWindowKeys], highlight: r.highlight };"
+        )
+        self.assertEqual(no_auto["keys"], [])
+        self.assertIsNone(no_auto["highlight"])
+
     def test_model_from_labels_reads_generic_and_prefixed_model_labels(self):
         got = run_node(
             "return ["

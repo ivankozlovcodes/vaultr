@@ -917,6 +917,182 @@ class AntigravityQuota(unittest.TestCase):
                     pass
             self.assertFalse(alive, f"grandchild process {child_pid} leaked after quota timeout")
 
+    def test_parse_models_output_strips_ansi_spinner_and_effort_and_enriches_windows(self):
+        raw_models = (
+            "Fetching available models...\n"
+            "\r\x1b[2K\x1b[36mauto\x1b[0m\tGemini Pro Next\n"
+            "\r⠋ loading...\r\x1b[Kgemini-pro-coordinator   Gemini Pro Orchestrator\n"
+            "starlight-l-tf-xhigh\tGemini 4 Starlight (XHigh)\n"
+            "starlight-l-tf-high  Gemini 4 Starlight (High)\n"
+            "modelx-5.2-medium\tVendor ModelX 5.2 (Medium)\n"
+            "modelx-5.2-max   Vendor ModelX 5.2 (Max)\n"
+        )
+        parsed = self.qpy.parse_models_output(raw_models)
+        self.assertEqual(parsed, {
+            "auto": "Gemini Pro Next",
+            "gemini-pro-coordinator": "Gemini Pro Orchestrator",
+            "starlight-l-tf-xhigh": "Gemini 4 Starlight",
+            "starlight-l-tf-high": "Gemini 4 Starlight",
+            "modelx-5.2-medium": "Vendor ModelX 5.2",
+            "modelx-5.2-max": "Vendor ModelX 5.2",
+        })
+
+        payload = {
+            "status": "SUCCESS",
+            "command": {
+                "name": "usage",
+                "data": {
+                    "groups": [
+                        {
+                            "name": "Gemini Pro Next",
+                            "description": "Models within this group: Gemini Pro Next, Gemini Pro Orchestrator",
+                            "buckets": [{"id": "pro-next-20h", "window": "20h", "remaining_fraction": 0.95}],
+                        },
+                        {
+                            "name": "Gemini Flash",
+                            "description": "Models within this group: Gemini 4 Starlight",
+                            "buckets": [{"id": "flash-20h", "window": "20h", "remaining_fraction": 0.98}],
+                        },
+                        {
+                            "name": "Third-Party Models",
+                            "description": "Models within this group: Vendor ModelX 5.2",
+                            "buckets": [{"id": "3p-20h", "window": "20h", "remaining_fraction": 0.80}],
+                        },
+                    ],
+                },
+            },
+        }
+        got = self.qpy.parse_antigravity(json.dumps(payload))
+        self.qpy.enrich_windows_with_models(got["windows"], parsed)
+        by_id = {w["id"]: w["models"] for w in got["windows"]}
+        self.assertIn("auto", by_id["pro-next-20h"])
+        self.assertIn("gemini-pro-coordinator", by_id["pro-next-20h"])
+        self.assertNotIn("starlight-l-tf-high", by_id["pro-next-20h"])
+        self.assertIn("starlight-l-tf-high", by_id["flash-20h"])
+        self.assertIn("starlight-l-tf", by_id["flash-20h"])
+        self.assertNotIn("auto", by_id["flash-20h"])
+        self.assertIn("modelx-5.2-medium", by_id["3p-20h"])
+        self.assertIn("modelx-5.2-max", by_id["3p-20h"])
+        self.assertIn("modelx-5.2", by_id["3p-20h"])
+
+    def test_models_disk_cache_hit_skips_cli_and_failure_falls_back_cleanly(self):
+        import time
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+            state_dir = tmp / "state"
+            state_dir.mkdir(parents=True)
+            app_home = tmp / "app"
+            app_home.mkdir(parents=True)
+            count_file = tmp / "models_count"
+            bin_path = tmp / "bin" / "custom-cli"
+            sample = json.dumps({
+                "status": "SUCCESS",
+                "command": {
+                    "name": "usage",
+                    "data": {
+                        "groups": [
+                            {
+                                "name": "Gemini Pro Next",
+                                "description": "Models within this group: Gemini Pro Next, Gemini Pro Orchestrator",
+                                "buckets": [{"id": "pro-next-20h", "window": "20h", "remaining_fraction": 0.91}],
+                            },
+                            {
+                                "name": "Gemini Flash",
+                                "description": "Models within this group: Gemini 4 Starlight",
+                                "buckets": [{"id": "flash-20h", "window": "20h", "remaining_fraction": 0.97}],
+                            },
+                        ],
+                    },
+                },
+            })
+            models_started = tmp / "models.started"
+            usage_started = tmp / "usage.started"
+            overlap_file = tmp / "concurrent.ok"
+            script = (
+                "#!/bin/sh\n"
+                "# remaining_fraction cloud_code_endpoint\n"
+                'if [ "$1" = "models" ]; then\n'
+                f"  echo x >> {count_file}\n"
+                f"  : > {models_started}\n"
+                "  i=0\n"
+                f"  while [ ! -f {usage_started} ] && [ $i -lt 50 ]; do sleep 0.02; i=$((i+1)); done\n"
+                f"  [ -f {usage_started} ] && echo models >> {overlap_file}\n"
+                "  printf '\\r\\033[2Kauto\\tGemini Pro Next\\n'\n"
+                "  printf 'gemini-pro-coordinator  Gemini Pro Orchestrator\\n'\n"
+                "  printf 'starlight-l-tf-high\\tGemini 4 Starlight (High)\\n'\n"
+                "  exit 0\n"
+                "fi\n"
+                f": > {usage_started}\n"
+                "i=0\n"
+                f"while [ ! -f {models_started} ] && [ $i -lt 50 ]; do sleep 0.02; i=$((i+1)); done\n"
+                f"[ -f {models_started} ] && echo usage >> {overlap_file}\n"
+                f"printf '%s\\n' {json.dumps(sample)}\n"
+            )
+            self._make_exec(bin_path, script)
+            (app_home / "antigravity.json").write_text(json.dumps({
+                "dir": str(state_dir),
+                "bin": str(bin_path),
+                "name": "Custom CLI",
+            }), encoding="utf-8")
+            env = {"PATH": "/usr/bin:/bin", "HOME": str(tmp), "HERDR_APP_HOME": str(app_home)}
+
+            # Cold cache: runs usage + models concurrently and populates cache.
+            with mock.patch.dict(os.environ, env, clear=True), \
+                 mock.patch.object(self.qpy, "HOME", str(tmp)), \
+                 mock.patch.object(self.qpy, "PATHS", []):
+                first = self.qpy.collect_quota({})
+            self.assertEqual(first["state"], "ok")
+            by_id = {w["id"]: w["models"] for w in first["windows"]}
+            self.assertIn("auto", by_id["pro-next-20h"])
+            self.assertIn("gemini-pro-coordinator", by_id["pro-next-20h"])
+            self.assertIn("starlight-l-tf-high", by_id["flash-20h"])
+            self.assertIn("starlight-l-tf", by_id["flash-20h"])
+            self.assertEqual(len(count_file.read_text(encoding="utf-8").splitlines()), 1)
+            self.assertEqual(
+                set(overlap_file.read_text(encoding="utf-8").splitlines()),
+                {"models", "usage"},
+                "usage and models should run concurrently when cache is cold",
+            )
+
+            # Warm cache: skips invoking `models` entirely while preserving mapped IDs.
+            with mock.patch.dict(os.environ, env, clear=True), \
+                 mock.patch.object(self.qpy, "HOME", str(tmp)), \
+                 mock.patch.object(self.qpy, "PATHS", []):
+                second = self.qpy.collect_quota({})
+            self.assertEqual(second["state"], "ok")
+            by_id_2 = {w["id"]: w["models"] for w in second["windows"]}
+            self.assertIn("auto", by_id_2["pro-next-20h"])
+            self.assertIn("gemini-pro-coordinator", by_id_2["pro-next-20h"])
+            self.assertEqual(len(count_file.read_text(encoding="utf-8").splitlines()), 1)
+
+            # Failure fallback: if `models` fails or times out, usage windows are still returned cleanly.
+            app_home_fail = tmp / "app_fail"
+            app_home_fail.mkdir(parents=True)
+            fail_bin = tmp / "bin" / "fail-models-cli"
+            fail_script = (
+                "#!/bin/sh\n"
+                "# remaining_fraction cloud_code_endpoint\n"
+                'if [ "$1" = "models" ]; then\n'
+                "  echo 'unknown subcommand: models' >&2\n"
+                "  exit 2\n"
+                "fi\n"
+                f"printf '%s\\n' {json.dumps(sample)}\n"
+            )
+            self._make_exec(fail_bin, fail_script)
+            (app_home_fail / "antigravity.json").write_text(json.dumps({
+                "dir": str(state_dir),
+                "bin": str(fail_bin),
+                "name": "Custom CLI",
+            }), encoding="utf-8")
+            env_fail = {"PATH": "/usr/bin:/bin", "HOME": str(tmp), "HERDR_APP_HOME": str(app_home_fail)}
+            with mock.patch.dict(os.environ, env_fail, clear=True), \
+                 mock.patch.object(self.qpy, "HOME", str(tmp)), \
+                 mock.patch.object(self.qpy, "PATHS", []):
+                fallback = self.qpy.collect_quota({})
+            self.assertEqual(fallback["state"], "ok")
+            self.assertEqual(len(fallback["windows"]), 2)
+            self.assertIn("gemini-pro-next", fallback["windows"][0]["models"])
+
 
 if __name__ == "__main__":
     unittest.main()
