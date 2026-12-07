@@ -75,8 +75,10 @@ function kindOf(pane, ctx) {
 export function paneLabel(pane = {}, ctx = {}) {
   const p = pane ?? {};
   const c = ctx ?? {};
-  // An explicit manual pane rename (pane.rename) always wins.
-  const manual = typeof p.name === "string" ? p.name.trim() : "";
+  // An explicit manual pane rename (pane.rename) always wins (PaneInfo.name or AgentInfo.pane_name).
+  const manual = (typeof p.name === "string" && p.name.trim())
+    || (typeof p.pane_name === "string" && p.pane_name.trim())
+    || "";
   if (manual) return manual;
   const prog = p.program?.name ?? "";
   const folder = shortFolder(c.folder ?? p.cwd, c.home);
@@ -103,8 +105,12 @@ export function tabDisplayName(tab, lead, ctx = {}) {
   const prog = String(lead?.program?.name ?? "").trim();
   if (manual && manual !== prog) return manual;
   if (lead) {
+    const hasManualPane = Boolean(
+      (typeof lead.name === "string" && lead.name.trim())
+      || (typeof lead.pane_name === "string" && lead.pane_name.trim()),
+    );
     const pName = paneLabel(lead, ctx);
-    if (pName && pName !== "Terminal") return pName;
+    if (pName && (hasManualPane || pName !== "Terminal")) return pName;
   }
   return manual || String(t.name ?? "").trim();
 }

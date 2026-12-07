@@ -181,6 +181,17 @@ class LeadPaneSessionTitles(unittest.TestCase):
         )
         self.assertEqual(got, ["build-bot", "build-bot"])
 
+    def test_agent_pane_name_fallback_wins_in_agents_title(self):
+        got = run_main(
+            'const agentInfo = { pane_name: "review-bot", address: "t9", title: "✦ · Draft notes", program: { name: "Claude Code", key: "claude", agent: true } };'
+            'return ['
+            '  M.title({ named: false, name: "1" }, agentInfo),'
+            '  M.title({ named: true, name: "tester" }, agentInfo),'
+            '];',
+            {"t9": "Feed Title"},
+        )
+        self.assertEqual(got, ["review-bot", "review-bot"])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -321,6 +321,7 @@ export default class Sessions extends View {
         n.pane = mine[0];
         // The tab row stands for its one pane: the pane's label shows under the tab's name when they differ.
         n.secondary = paneSecondary(label, paneLabelOf(mine[0], tab.named ? label : ""));
+        if (n.secondary) n.text = `${label} ${n.secondary}`;
       }
       n.defaultOpen = Boolean(w.active && tab.active);
       return n;
@@ -340,9 +341,12 @@ export default class Sessions extends View {
         if (mine.length > 1) {
           for (const p of mine) paneNode(w, tab, p, n, false);
         } else if (mine.length === 1) {
-          Object.assign(n.reps, { pane: mine[0].pane, terminal: mine[0].terminal ?? null });
-          n.pane = mine[0];
-          if (mine[0].name?.trim() && mine[0].name.trim() !== w.name) paneNode(w, tab, mine[0], n, false);
+          if (mine[0].name?.trim() && mine[0].name.trim() !== w.name?.trim()) {
+            paneNode(w, tab, mine[0], n, false);
+          } else {
+            Object.assign(n.reps, { pane: mine[0].pane, terminal: mine[0].terminal ?? null });
+            n.pane = mine[0];
+          }
         }
       }
       n.defaultOpen = Boolean(w.active);
@@ -426,6 +430,7 @@ export default class Sessions extends View {
       const f = q ? matchQ(q, n.text ?? n.label ?? "") : null;
       n.match = Boolean(f);
       n.hits = f ? matchQ(q, n.label ?? "")?.hits ?? [] : [];
+      n.secondaryHits = f && n.secondary ? matchQ(q, n.secondary)?.hits ?? [] : [];
       let kept = n.match;
       for (const c of n.children) if (walk(c)) kept = true;
       n.kept = kept;
@@ -507,7 +512,7 @@ export default class Sessions extends View {
       for (const n of m.byKey.values()) {
         if (SUB_KINDS.has(n.kind) || n.kind === "machine") continue;
         const s = f.pane && n.reps.pane === f.pane ? 3 : n.reps.tab === f.tab && f.tab ? 2 : n.reps.space === f.space ? 1 : 0;
-        if (s > score) { best = n; score = s; }
+        if (s > score || (s === score && s > 0)) { best = n; score = s; }
       }
       return best;
     };
@@ -569,7 +574,8 @@ export default class Sessions extends View {
   rename(n) {
     if (!n) return;
     if (n.kind === "space") run("space.rename", { id: n.reps.space });
-    else if (n.kind === "tab" || n.kind === "pane") run("tab.rename", { id: n.reps.tab });
+    else if (n.kind === "tab") run("tab.rename", { id: n.reps.tab });
+    else if (n.kind === "pane") run("pane.rename", { pane: n.reps.pane });
   }
   close(n) {
     if (!n) return;
@@ -780,6 +786,7 @@ export default class Sessions extends View {
       const gi = sp.findIndex((s) => s.id === w.id);
       items.push({ label: "New tab here", icon: "square-pen", command: "tab.new", args: { space: w.id } });
       items.push({ label: "Rename…", icon: "rename", command: "space.rename", args: { id: w.id }, kbd: "shift-f2" });
+      if (n.pane) items.push({ label: "Rename pane…", icon: "rename", command: "pane.rename", args: { pane: n.pane.pane } });
       items.push({ label: bm("space", w.id), icon: isBookmarked("space", w.id) ? "bookmark" : "bookmark-plus", command: me(`bookmark:${n.key}`) });
       if (cwd) items.push({ label: "Copy path", icon: "copy", copy: cwd, kbd: copyKbd });
       if (g && this.hasWorktreeMod) {
@@ -804,6 +811,7 @@ export default class Sessions extends View {
       const tabs = w.tabs ?? [];
       const i = tabs.findIndex((x) => x.id === tab.id);
       items.push({ label: "Rename…", icon: "rename", command: "tab.rename", args: { id: tab.id }, kbd: "f2" });
+      if (n.pane) items.push({ label: "Rename pane…", icon: "rename", command: "pane.rename", args: { pane: n.pane.pane } });
       items.push({ label: bm("tab", tab.id), icon: isBookmarked("tab", tab.id) ? "bookmark" : "bookmark-plus", command: me(`bookmark:${n.key}`) });
       if (cwd) items.push({ label: "Copy path", icon: "copy", copy: cwd, kbd: copyKbd });
       const isHidden = isTabHidden(this.hiddenState(), tab, w);
@@ -823,6 +831,7 @@ export default class Sessions extends View {
     if (n.kind === "pane") {
       const p = n.pane;
       items.push({ label: "Focus", icon: "locate", command: "pane.focus", args: { pane: p.pane } });
+      items.push({ label: "Rename…", icon: "rename", command: "pane.rename", args: { pane: p.pane }, kbd: "f2" });
       items.push({ label: "Split right", icon: "split-right", command: "pane.split", args: { direction: "right", pane: p.pane } });
       items.push({ label: "Split down", icon: "split-down", command: "pane.split", args: { direction: "down", pane: p.pane } });
       items.push({ label: p.zoomed ? "Unzoom" : "Zoom", icon: p.zoomed ? "minimize" : "maximize", command: "pane.zoom", args: { pane: p.pane } });
@@ -982,7 +991,10 @@ export default class Sessions extends View {
       o.lead = programIcon(leadProgram(n.space, n.tab, n.pane, ps), S.iconSm, selected ? t.foreground : t.muted);
       o.labelColor = selected ? t.foreground : t.muted;
       o.after.push(bmMark("tab", tab.id));
-      if (n.secondary) o.after.push(div().min_w(0).flex_shrink(1).truncate().text_size(S.textXs).text_color(t.dim).child(n.secondary));
+      if (n.secondary) {
+        const sec = q && n.secondaryHits?.length ? highlight(n.secondary, n.secondaryHits, t.dim) : n.secondary;
+        o.after.push(div().min_w(0).flex_shrink(1).truncate().text_size(S.textXs).text_color(t.dim).child(sec));
+      }
       if (isTabHidden(this.hiddenState(), tab, n.space) && !compact) o.right.push(this.tag("hidden", t));
       if (tab.status === "working" && tab.working_since && now - tab.working_since > 60000 && !compact) o.right.push(this.tag(ago(tab.working_since, now), t));
       const cp = copyHover();

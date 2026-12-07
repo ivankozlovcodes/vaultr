@@ -549,5 +549,272 @@ class SessionsDragPaths(unittest.TestCase):
         self.assertEqual(got["copiedByBtn"], ["/srv/repo/src", "/srv/repo/src", "/srv/repo/lib"])
         self.assertEqual(got["menuCopyItems"], ["/srv/repo/src", "/srv/repo/src", "/srv/repo/src"])
 
+
+@unittest.skipUnless(NODE, "node is not installed")
+class RenamedPanes(unittest.TestCase):
+    """Pane rename actions (F2, double-click, command, context menu) and renamed-pane display/filtering/reveal."""
+
+    def _run_sessions_real_names(self, script_body):
+        with tempfile.TemporaryDirectory(prefix="ob-sessions-rename-") as folder:
+            mod_dir = Path(folder)
+            src = local_imports(MAIN.read_text(encoding="utf-8"))
+            (mod_dir / "main.js").write_text(src, encoding="utf-8")
+            shutil.copy(MATCH, mod_dir / "match.js")
+            shutil.copy(Path(ROOT, "kit", "fuzzy.js"), mod_dir / "fuzzy.js")
+            shutil.copy(Path(ROOT, "kit", "names.js"), mod_dir / "names.js")
+            (mod_dir / "git.js").write_text(
+                "export class Git { due() { return new Set(); } of() { return null; } refresh() {} }\n",
+                encoding="utf-8",
+            )
+            (mod_dir / "package.json").write_text('{"type":"module"}\n', encoding="utf-8")
+            (mod_dir / "gpui-kit.js").write_text(
+                "export class View {}\n"
+                "export const elements = new Map();\n"
+                "export function makeEl() {\n"
+                "  const rec = { id: null, down: {}, up: {}, move: [], hover: [], click: [] };\n"
+                "  const p = new Proxy(() => p, {\n"
+                "    get(_t, prop) {\n"
+                "      if (prop === '__rec') return rec;\n"
+                "      if (prop === 'id') return (v) => { rec.id = v; elements.set(v, rec); return p; };\n"
+                "      if (prop === 'when') return (c, fn) => { if (c) fn(p); return p; };\n"
+                "      if (prop === 'on_mouse_down') return (btn, fn) => { (rec.down[btn] ??= []).push(fn); return p; };\n"
+                "      if (prop === 'on_mouse_up') return (btn, fn) => { (rec.up[btn] ??= []).push(fn); return p; };\n"
+                "      if (prop === 'on_mouse_move') return (fn) => { rec.move.push(fn); return p; };\n"
+                "      if (prop === 'on_hover') return (fn) => { rec.hover.push(fn); return p; };\n"
+                "      if (prop === 'on_click') return (fn) => { rec.click.push(fn); return p; };\n"
+                "      return () => p;\n"
+                "    },\n"
+                "  });\n"
+                "  return p;\n"
+                "}\n"
+                "export const div = () => makeEl();\n",
+                encoding="utf-8",
+            )
+            (mod_dir / "gpui-base.js").write_text(
+                'import { makeEl } from "./gpui-kit.js";\n'
+                "export const h_flex = () => makeEl(), v_flex = () => makeEl();\n"
+                "export const Input = { new: () => makeEl() };\n"
+                "export const InputState = { new: () => ({ on() {}, value: () => '', set_value() {}, focus() {} }) };\n"
+                "export const ScrollHandle = { new: () => ({ scroll_to_item() {} }) };\n"
+                "export const Scrollbar = { vertical: () => makeEl() };\n",
+                encoding="utf-8",
+            )
+            (mod_dir / "herdr.js").write_text(
+                "export const state = { spaces: [], machines: [], panes: [], terminals: [], focused: null, agents: [], runs: [], menus: [], shared: {}, notifies: [] };\n"
+                "export const spaces = () => state.spaces;\n"
+                "export const machines = () => state.machines;\n"
+                "export const panes = () => state.panes;\n"
+                "export const terminals = () => state.terminals;\n"
+                "export const focused = () => state.focused;\n"
+                "export const agents = () => state.agents;\n"
+                "export const run = (cmd, args) => state.runs.push([cmd, args]);\n"
+                "export const notify = (o) => state.notifies.push(o);\n"
+                "export const hc = async () => ({ code: 1, stdout: '', stderr: '' });\n"
+                "export const theme = () => ({ chrome: '#111', hover: '#222', selected: '#333', accent: '#444', foreground: '#fff', muted: '#aaa', dim: '#777', border: '#222', raised: '#181818', ansi2: '#0f0', ansi1: '#f00', ansi5: '#a0f', blocked: '#f80' });\n"
+                "export const shared = (k) => state.shared[k];\n"
+                "export const setShared = (k, v) => { state.shared[k] = v; };\n"
+                "export const props = () => ({ slot: 'ob-sessions' });\n"
+                "export const nextCommand = () => new Promise(() => {});\n"
+                "export const settings = () => ({ zoom: 1 });\n"
+                "export const window = () => ({ active: true, platform: 'linux' });\n",
+                encoding="utf-8",
+            )
+            (mod_dir / "kit.js").write_text(
+                'import { makeEl } from "./gpui-kit.js";\n'
+                'import { state } from "./herdr.js";\n'
+                'import { paneLabel, paneSecondary, tabDisplayName } from "./names.js";\n'
+                'export { paneSecondary };\n'
+                "export const S = { pad: 8, toolbar: 32, row: 26, rowSm: 22, iconSm: 14, iconXs: 12, text: 13, textSm: 12, textXs: 11, radius: 4 };\n"
+                "export const RANK = { blocked: 5, done: 3, working: 2, idle: 1 };\n"
+                "export const alpha = () => '#000';\n"
+                "export const icon = () => makeEl();\n"
+                "export const programIcon = () => makeEl();\n"
+                "export const normStatus = (s) => s ?? null;\n"
+                "export const statusMark = () => makeEl();\n"
+                "export const needsYou = () => makeEl();\n"
+                "export const iconButton = (o) => makeEl().id(o?.id ?? null);\n"
+                "export const copyText = () => {};\n"
+                "export const badge = () => makeEl();\n"
+                "export const treeRow = (o) => makeEl().id(o.id);\n"
+                "export const emptyState = () => makeEl();\n"
+                "export const inputFrame = () => makeEl();\n"
+                "export const openMenu = (items, opts) => state.menus.push({ items, opts });\n"
+                "export const ago = () => '1m';\n"
+                "export const dur = () => '1s';\n"
+                "export const tilde = (p) => p ?? '';\n"
+                "export const highlight = () => makeEl();\n"
+                "export const takeFocus = () => {};\n"
+                "export const bindingFor = () => null;\n"
+                "export const chordLabel = (k) => k;\n"
+                "export const isBookmarked = () => false;\n"
+                "export const toggleBookmark = () => {};\n"
+                "export const machineLabel = (m) => m ?? 'This computer';\n"
+                "export const machineOf = (addr) => (String(addr ?? '').includes('/') ? String(addr).split('/')[0] : null);\n"
+                "export const paneLabelOf = (p, tabName = '') => paneLabel(p, { folder: p?.cwd, home: '/fixture/user', tabName });\n"
+                "export const tabLabel = (tab, ps) => {\n"
+                "  const mine = (ps ?? []).filter((p) => p.tab === tab.id);\n"
+                "  const lead = mine.find((p) => p.program?.agent) ?? mine.find((p) => p.focused) ?? mine[0];\n"
+                "  return lead ? tabDisplayName(tab, lead, { folder: lead.cwd, home: '/fixture/user' }) : (tab.name ?? '');\n"
+                "};\n"
+                "export const place = (s) => s?.folder || '';\n"
+                "export const openView = () => {};\n"
+                "export const mKeyOf = (m) => m || 'local';\n"
+                "export const normHidden = () => ({ machines: new Set(), spaces: new Set(), tabs: new Set() });\n"
+                "export const isMachineHidden = () => false;\n"
+                "export const isSpaceHidden = () => false;\n"
+                "export const isTabHidden = () => false;\n"
+                "export const patchHidden = (c) => c;\n"
+                "export const getHidden = () => ({ machines: [], spaces: [], tabs: [] });\n"
+                "export const updateHidden = () => {};\n"
+                "export const hasMod = async () => false;\n"
+                "export const paneAttention = () => null;\n"
+                "export const tabAttention = () => null;\n"
+                "export const spaceAttention = () => null;\n"
+                "export const getDismissed = () => ({});\n"
+                "export const terminalsByAddress = () => new Map();\n"
+                + KIT_HELPERS_JS,
+                encoding="utf-8",
+            )
+            code = (
+                f'import Sessions from "{(mod_dir / "main.js").as_uri()}";\n'
+                f'import {{ elements }} from "{(mod_dir / "gpui-kit.js").as_uri()}";\n'
+                f'import {{ state }} from "{(mod_dir / "herdr.js").as_uri()}";\n'
+                "globalThis.localStorage = { getItem: () => null, setItem() {} };\n"
+                "const cx = { focus_handle: () => ({ focus() {} }), spawn: () => {}, timer: { every: () => {}, after: () => {} }, notify: () => {}, stop_propagation: () => {} };\n"
+                + script_body
+            )
+            res = subprocess.run([NODE, "--input-type=module", "-e", code], capture_output=True, text=True, timeout=60)
+            self.assertEqual(res.returncode, 0, res.stderr)
+            return json.loads(res.stdout)
+
+    def test_pane_rename_uses_pane_rename_command_via_f2_double_click_command_and_menu(self):
+        got = self._run_sessions_real_names("""
+            state.spaces = [
+              { id: 'sp1', name: 'demo-app', folder: '/srv/a', machine: null, active: true, tabs: [
+                { id: 'tb1', name: 'reviewer', named: true, active: true, index: 1 },
+                { id: 'tb2', name: 'dev', named: true, active: false, index: 2 },
+              ] },
+              { id: 'sp2', name: 'solo', folder: '/srv/b', machine: null, active: false, tabs: [
+                { id: 'tb3', name: '1', named: false, active: true, index: 1 },
+              ] },
+            ];
+            state.panes = [
+              { pane: 'p1', tab: 'tb1', terminal: 't1', title: 'MAIN', name: null, cwd: '/srv/a', program: { name: 'agent', agent: true } },
+              { pane: 'p2', tab: 'tb1', terminal: 't2', title: 'MAIN', name: 'worker-b', cwd: '/srv/a', program: { name: 'agent', agent: true } },
+              { pane: 'p3', tab: 'tb2', terminal: 't3', title: 'dev', name: null, cwd: '/srv/a', program: { name: 'zsh', shell: true } },
+              { pane: 'p4', tab: 'tb3', terminal: 't4', title: 'solo', name: null, cwd: '/srv/b', program: { name: 'zsh', shell: true } },
+            ];
+            const view = new Sessions();
+            view.init({}, cx);
+            view.render(cx);
+
+            // Command rename on pane, tab, space.
+            view.lastAct = {};
+            view.command('rename:p:p2', cx);
+            view.lastAct = {};
+            view.command('rename:t:tb1', cx);
+            view.lastAct = {};
+            view.command('rename:s:sp1', cx);
+            const byCmd = [...state.runs];
+
+            // F2 on pane row -> pane.rename.
+            state.runs.length = 0;
+            view.cursor = 'p:p1';
+            view.lastAct = {};
+            view.key({ keystroke: 'f2' }, cx);
+            const byF2 = [...state.runs];
+
+            // Double-click on pane row -> pane.rename.
+            state.runs.length = 0;
+            for (const fn of elements.get('row-p:p2').down.left) fn({ click_count: 2 }, cx);
+            const byDbl = [...state.runs];
+
+            // Context menus.
+            const paneRename = view.menuItems(view.byKey.get('p:p2')).find((i) => i.command === 'pane.rename') ?? null;
+            const tabSingleRenamePane = view.menuItems(view.byKey.get('t:tb2')).find((i) => i.command === 'pane.rename') ?? null;
+            const tabMultiRenamePane = view.menuItems(view.byKey.get('t:tb1')).find((i) => i.command === 'pane.rename') ?? null;
+            const spaceSingleRenamePane = view.menuItems(view.byKey.get('s:sp2')).find((i) => i.command === 'pane.rename') ?? null;
+            console.log(JSON.stringify({ byCmd, byF2, byDbl, paneRename, tabSingleRenamePane, tabMultiRenamePane, spaceSingleRenamePane }));
+        """)
+        self.assertEqual(got["byCmd"], [
+            ["pane.rename", {"pane": "p2"}],
+            ["tab.rename", {"id": "tb1"}],
+            ["space.rename", {"id": "sp1"}],
+        ])
+        self.assertEqual(got["byF2"], [["pane.rename", {"pane": "p1"}]])
+        self.assertEqual(got["byDbl"], [["pane.rename", {"pane": "p2"}]])
+        self.assertEqual(got["paneRename"], {"label": "Rename…", "icon": "rename", "command": "pane.rename", "args": {"pane": "p2"}, "kbd": "f2"})
+        self.assertEqual(got["tabSingleRenamePane"], {"label": "Rename pane…", "icon": "rename", "command": "pane.rename", "args": {"pane": "p3"}})
+        self.assertIsNone(got["tabMultiRenamePane"])
+        self.assertEqual(got["spaceSingleRenamePane"], {"label": "Rename pane…", "icon": "rename", "command": "pane.rename", "args": {"pane": "p4"}})
+
+    def test_renamed_panes_render_filter_and_reveal_across_all_topologies(self):
+        got = self._run_sessions_real_names("""
+            const AGENT = { name: 'agent', agent: true };
+            state.spaces = [
+              { id: 'sp-multi', name: 'multi-sp', folder: '/srv/m', machine: null, active: true, tabs: [
+                { id: 'tb-split', name: 'reviewer', named: true, active: true, index: 1 },
+                { id: 'tb-named', name: 'dev', named: true, active: false, index: 2 },
+                { id: 'tb-unnamed', name: '3', named: false, active: false, index: 3 },
+              ] },
+              { id: 'sp-single', name: 'solo-sp', folder: '/srv/s', machine: null, active: false, tabs: [
+                { id: 'tb-solo', name: '1', named: false, active: true, index: 1 },
+              ] },
+            ];
+            state.panes = [
+              { pane: 'p-a', tab: 'tb-split', terminal: 't1', title: 'MAIN', name: 'reviewer', cwd: '/srv/m', program: AGENT },
+              { pane: 'p-b', tab: 'tb-split', terminal: 't2', title: 'MAIN', name: 'coder-pane', cwd: '/srv/m', program: AGENT },
+              { pane: 'p-named', tab: 'tb-named', terminal: 't3', title: 'MAIN', name: 'dev-runner', cwd: '/srv/m', program: AGENT },
+              { pane: 'p-unnamed', tab: 'tb-unnamed', terminal: 't4', title: 'MAIN', name: 'unnamed-tab-pane', cwd: '/srv/m', program: AGENT },
+              { pane: 'p-solo', tab: 'tb-solo', terminal: 't5', title: 'MAIN', name: 'solo-worker', cwd: '/srv/s', program: AGENT },
+            ];
+            const view = new Sessions();
+            view.init({}, cx);
+            view.foldAll(true);
+            view.render(cx);
+
+            const m = view.model();
+            const labels = {
+              pA: m.byKey.get('p:p-a')?.label ?? null,
+              pB: m.byKey.get('p:p-b')?.label ?? null,
+              tNamed: { label: m.byKey.get('t:tb-named')?.label ?? null, secondary: m.byKey.get('t:tb-named')?.secondary ?? null },
+              tUnnamed: { label: m.byKey.get('t:tb-unnamed')?.label ?? null, secondary: m.byKey.get('t:tb-unnamed')?.secondary ?? null },
+              sSoloRepsPane: m.byKey.get('s:sp-single')?.reps?.pane ?? null,
+              pSolo: m.byKey.get('p:p-solo')?.label ?? null,
+            };
+
+            // Filter matches secondary renamed pane on a single-pane named tab.
+            view.setFilter('dev-runner');
+            const filterNamed = view.flatten(view.model()).filter((r) => r.node).map((r) => ({ key: r.key, match: r.node.match, secHits: r.node.secondaryHits ?? [] }));
+
+            // Filter matches renamed pane under single-pane single-tab space.
+            view.setFilter('solo-worker');
+            const filterSolo = view.flatten(view.model()).filter((r) => r.node).map((r) => ({ key: r.key, match: r.node.match }));
+
+            // Clear filter, collapse sp-single, then reveal focused p-solo -> must expand sp-single and target p:p-solo.
+            view.setFilter('');
+            view.foldAll(false);
+            state.focused = { space: 'sp-single', tab: 'tb-solo', pane: 'p-solo', terminal: 't5' };
+            view.reveal(true);
+            const revealTarget = view.pendingReveal?.key ?? null;
+            const soloOpened = Boolean(view.open['s:sp-single']);
+
+            console.log(JSON.stringify({ labels, filterNamed, filterSolo, revealTarget, soloOpened }));
+        """)
+        self.assertEqual(got["labels"], {
+            "pA": "reviewer",
+            "pB": "coder-pane",
+            "tNamed": {"label": "dev", "secondary": "dev-runner"},
+            "tUnnamed": {"label": "unnamed-tab-pane", "secondary": None},
+            "sSoloRepsPane": None,
+            "pSolo": "solo-worker",
+        })
+        self.assertIn("t:tb-named", [r["key"] for r in got["filterNamed"] if r["match"]])
+        named_row = next(r for r in got["filterNamed"] if r["key"] == "t:tb-named")
+        self.assertTrue(len(named_row["secHits"]) > 0)
+        self.assertIn("p:p-solo", [r["key"] for r in got["filterSolo"] if r["match"]])
+        self.assertEqual(got["revealTarget"], "p:p-solo")
+        self.assertTrue(got["soloOpened"])
+
 if __name__ == "__main__":
     unittest.main()

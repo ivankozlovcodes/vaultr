@@ -81,6 +81,11 @@ class Wiring(unittest.TestCase):
         at = lines.index("detachItem(addr),")
         self.assertTrue(lines[at + 1].startswith('{ label: "Close pane"'))
 
+    def test_the_more_menu_offers_rename_pane_for_terminal_and_mod_panes(self):
+        menu = self.src[self.src.index("  moreMenu(x) {"):self.src.index("  render(cx) {")]
+        self.assertEqual(menu.count('command: "pane.rename", args: { pane: p.pane }'), 2)
+        self.assertIn('label: "Rename pane…"', menu)
+
     def test_layout_sets_two_row_pane_header_height_56(self):
         with open(LAYOUT, encoding="utf-8") as f:
             tree = json.load(f)

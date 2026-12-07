@@ -172,6 +172,7 @@ export default class PaneHeader extends View {
     };
     if (!addr) {
       openMenu([
+        { label: "Rename pane…", icon: "rename", command: "pane.rename", args: { pane: p.pane }, kbd: bindingFor("pane.rename") ?? undefined },
         { label: p.zoomed ? "Unzoom" : "Zoom", icon: p.zoomed ? "minimize" : "maximize", command: "pane.zoom", args: { pane: p.pane } },
         zenItem,
         { separator: true },
@@ -187,6 +188,7 @@ export default class PaneHeader extends View {
     const sess = provider.session(addr);
     const canPrompts = Boolean(sess && provider.of(sess)?.can("prompts"));
     openMenu([
+      { label: "Rename pane…", icon: "rename", command: "pane.rename", args: { pane: p.pane }, kbd: bindingFor("pane.rename") ?? undefined },
       tab ? { label: "Rename tab…", icon: "rename", command: "tab.rename", args: { id: tab.id }, kbd: bindingFor("tab.rename") ?? undefined } : null,
       { label: marked ? "Remove bookmark" : "Bookmark", icon: marked ? "bookmark" : "bookmark-plus", command: `ob-pane.bookmark:${p.pane}` },
       { separator: true },

@@ -268,6 +268,22 @@ class ManualRenameAndLiveTitles(unittest.TestCase):
             "scratch",
         )
 
+    def test_agent_info_pane_name_and_literal_terminal_manual_name_are_honored(self):
+        self.assertEqual(
+            label(
+                {"pane_name": "worker-2", "title": "🛠️ Refactor Engine", "program": CLAUDE},
+                {"sessionTitle": "sample-session", "tabName": "worker-2"},
+            ),
+            "worker-2",
+        )
+        got = run_node("""
+            return [
+                N.tabDisplayName({ named: false, name: "1" }, { pane_name: "worker-2", program: { name: "Claude Code", agent: true } }, {}),
+                N.tabDisplayName({ named: false, name: "1" }, { name: "Terminal", program: { name: "zsh", shell: true } }, {}),
+            ];
+        """)
+        self.assertEqual(got, ["worker-2", "Terminal"])
+
     def test_agent_uses_cleaned_live_terminal_title_before_program_fallback(self):
         self.assertEqual(
             label({"title": "🛠️ MAIN · vaultr", "program": CLAUDE}),

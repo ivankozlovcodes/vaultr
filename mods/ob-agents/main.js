@@ -52,7 +52,10 @@ function leadPanes(all) {
 // One shared naming rule (kit/names.js): manual pane.name -> manual tab rename -> sessionTitle -> telling live title
 // (only when the agent has no session record) -> program.
 function title(tab, l) {
-  if (typeof l?.name === "string" && l.name.trim()) return l.name.trim();
+  const manual = (typeof l?.name === "string" && l.name.trim())
+    || (typeof l?.pane_name === "string" && l.pane_name.trim())
+    || "";
+  if (manual) return manual;
   const addr = l?.terminal ?? l?.address ?? null;
   const sess = addr ? sessionTitleOf(addr) : null;
   return tabDisplayName(tab, l, { sessionTitle: sess, hasSession: hasSessionOf(addr), folder: l?.cwd });
