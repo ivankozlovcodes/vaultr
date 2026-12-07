@@ -14,6 +14,7 @@ import {
   normHidden, isMachineHidden, isSpaceHidden, isTabHidden, getHidden,
   isLogoShown, locateCommand,
 } from "./kit.js";
+import { statusLayout } from "./fit.js";
 
 const ORDER = ["blocked", "working", "done", "idle"];
 const LABEL = {
@@ -25,6 +26,7 @@ const LABEL = {
 
 export default class Status extends View {
   init(_p, cx) {
+    this.width = 0;
     cx.spawn(async (cx) => {
       for (;;) {
         const c = String(await nextCommand());
@@ -117,19 +119,7 @@ export default class Status extends View {
     const counts = attentionCounts(visibleStatuses);
 
     const present = ORDER.filter((s) => counts[s] > 0);
-    const agentsEl = present.length > 0
-      ? h_flex().id("agents").h(20).px(6).gap(12).items_center().rounded(S.radius).cursor_pointer()
-        .hover((s) => s.bg(t.hover).text_color(t.foreground))
-        .tooltip("Open Agents")
-        .on_click(() => run("ob-tabs.open:ob-agents"))
-        .children(present.map((s) => h_flex().gap(5).items_center()
-          .when(s === "blocked", (e) => e.text_color(t.blocked).font_medium())
-          .when(s === "working", (e) => e.text_color(t.foreground))
-          .child(statusMark(s, 10))
-          .child(LABEL[s](counts[s]))))
-      : div().id("agents-empty").text_color(t.dim).cursor_pointer()
-        .on_click(() => run("ob-tabs.open:ob-agents"))
-        .child("0 active");
+    const labels = Object.fromEntries(present.map((s) => [s, LABEL[s](counts[s])]));
 
     const f = feed();
     const bad = Object.entries(f?.machines ?? {}).filter(([, m]) => m && !m.ok);
@@ -138,28 +128,63 @@ export default class Status extends View {
       ...bad.map(([k, m]) => `${machineLabel(k === "local" ? null : k)}: ${m.error ?? "scan failed"}${m.stale && m.at ? ` (showing data from ${ago(m.at)} ago)` : ""}`),
     ];
 
+    const logoShown = isLogoShown();
+    const fit = statusLayout({
+      width: this.width,
+      zoom,
+      logoShown,
+      present,
+      counts,
+      labels,
+      hasAlert: why.length > 0,
+      zoomPct,
+    });
+    const compact = fit.agentsMode === "compact";
+
+    const agentsEl = present.length > 0
+      ? h_flex().id("agents").h(20).min_w(0).flex_shrink(1).overflow_hidden()
+        .px(fit.agentsPadX).gap(fit.agentsGap).items_center().rounded(S.radius).cursor_pointer()
+        .hover((s) => s.bg(t.hover).text_color(t.foreground))
+        .tooltip(compact ? `Open Agents — ${present.map((s) => labels[s]).join(", ")}` : "Open Agents")
+        .on_click(() => run("ob-tabs.open:ob-agents"))
+        .children(present.map((s) => h_flex().flex_none().gap(fit.itemGap).items_center()
+          .when(s === "blocked", (e) => e.text_color(t.blocked).font_medium())
+          .when(s === "working", (e) => e.text_color(t.foreground))
+          .child(statusMark(s, 10))
+          .child(compact ? String(counts[s]) : labels[s])))
+      : div().id("agents-empty").min_w(0).flex_shrink(1).overflow_hidden()
+        .text_color(t.dim).cursor_pointer()
+        .tooltip("Open Agents — 0 active")
+        .on_click(() => run("ob-tabs.open:ob-agents"))
+        .child(compact ? "0" : "0 active");
+
+    const rightItems = [agentsEl];
+    if (why.length > 0) {
+      rightItems.push(h_flex().id("feed-alert").flex_none().tooltip(why.join("\n")).child(icon("alert", S.iconXs, t.blocked)));
+    }
+    if (zoomPct !== 100) {
+      rightItems.push(h_flex().id("zoom").flex_none().px(4).h(20).items_center().rounded(S.radius).cursor_pointer()
+        .hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip("Zoom: click to reset to 100%")
+        .on_click(() => run("app.zoom_reset")).child(`${zoomPct}%`));
+    }
+    const rightGroup = h_flex().id("status-right").min_w(0).flex_shrink(1).gap(fit.rightGap).items_center().children(rightItems);
+
     const items = [];
-    if (isLogoShown()) {
+    if (fit.logoMode !== "none") {
       items.push(h_flex().id("vaultr-logo").h(20).px(5).gap(6).flex_none().items_center().rounded(S.radius).cursor_pointer()
         .hover((s) => s.bg(t.hover).text_color(t.foreground))
         .tooltip("Vaultr — click to toggle logo in Settings")
         .on_click(() => run("ob-tabs.settings:appearance"))
         .child(icon("vaultr", S.iconSm, t.muted))
-        .child(div().font_medium().child("Vaultr")));
+        .when(fit.logoMode === "full", (e) => e.child(div().font_medium().child("Vaultr"))));
     }
-    items.push(div().flex_1());
-    items.push(agentsEl);
-    if (why.length > 0) {
-      items.push(h_flex().id("feed-alert").flex_none().tooltip(why.join("\n")).child(icon("alert", S.iconXs, t.blocked)));
-    }
-    if (zoomPct !== 100) {
-      items.push(h_flex().id("zoom").px(4).h(20).items_center().rounded(S.radius).cursor_pointer()
-        .hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip("Zoom: click to reset to 100%")
-        .on_click(() => run("app.zoom_reset")).child(`${zoomPct}%`));
-    }
+    items.push(rightGroup);
 
-    return h_flex().id("root").size_full().min_w(0).overflow_hidden().px(12).gap(14).items_center().bg(t.chrome)
-      .border_t(1).border_color(t.border).text_size(S.textXs).text_color(t.muted).whitespace_nowrap()
+    return h_flex().id("root").size_full().min_w(0).overflow_hidden().px(fit.padX).gap(fit.rootGap).items_center()
+      .when(fit.logoMode !== "none", (e) => e.justify_between())
+      .when(fit.logoMode === "none", (e) => e.justify_end())
+      .bg(t.chrome).border_t(1).border_color(t.border).text_size(S.textXs).text_color(t.muted).whitespace_nowrap()
+      .on_size_change((s, cx) => { if (Math.abs(s.width - this.width) > 1) { this.width = s.width; cx.notify(); } })
       .children(items);
   }
 }
