@@ -13,7 +13,7 @@ import {
   S, icon, programIcon, iconButton, treeRow, avatar, emptyState, openMenu, statusMark, needsYou, normStatus,
   sectionHeader, takeFocus, bookmarks, toggleBookmark, tabLabel, paneName, current, provider, bindingFor, chordLabel,
   openView, machineOf, ago,
-  attentionStatus, paneAttention, tabAttention, spaceAttention, getDismissed, terminalsByAddress,
+  attentionStatus, effectiveStatus, paneAttention, tabAttention, spaceAttention, getDismissed, terminalsByAddress,
   splitCmd, lsGet, lsSet, locateCommand,
 } from "./kit.js";
 
@@ -123,7 +123,10 @@ export default class Bookmarks extends View {
       const term = ctx.ts.find((x) => x.address === b.id && x.state === "live");
       if (!term) return { gone: true, lead: icon("terminal", S.iconSm, t.dim) };
       const p = ctx.ps.find((x) => x.terminal === b.id);
-      if (!p) return { label: b.label || term.name || b.id, status: attentionStatus(ctx.dis, b.id, term.status, term), agent: true, lead: programIcon(term.program, S.iconSm, t.muted), machine: machineOf(b.id), go: () => run("terminal.peek", { terminal: b.id }) };
+      if (!p) {
+        const rawSt = typeof term.status === "string" ? term.status : term.status?.state ?? null;
+        return { label: b.label || term.name || b.id, status: attentionStatus(ctx.dis, b.id, effectiveStatus(rawSt, b.id, ctx.tmap), term), agent: true, lead: programIcon(term.program, S.iconSm, t.muted), machine: machineOf(b.id), go: () => run("terminal.peek", { terminal: b.id }) };
+      }
       const s = ctx.sp.find((x) => (x.tabs ?? []).some((y) => y.id === p.tab));
       return { label: b.label || paneName(p), status: paneAttention(p, ctx.tmap, ctx.dis), agent: Boolean(p.program?.agent), lead: programIcon(p.program, S.iconSm, t.muted), machine: s?.machine ?? machineOf(b.id),
         go: () => { if (s) run("space.select", { id: s.id }); run("tab.select", { id: p.tab }); run("pane.focus", { pane: p.pane }); } };

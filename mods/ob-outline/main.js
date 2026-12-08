@@ -119,7 +119,8 @@ class Panel {
       const k = terminals().find((x) => x.address === addr);
       const plan = transcriptPlan({ path: provider.session(addr)?.transcript ?? null, title: `${this.childTitle(k ?? { address: addr })} · transcript` });
       if (!plan.open) { this.notice("No transcript", plan.notice); return; }
-      const st = normStatus(typeof k?.status === "string" ? k.status : k?.status?.state);
+      const raw = typeof k?.status === "string" ? k.status : k?.status?.state ?? null;
+      const st = normStatus(k?.address ? effectiveStatus(raw, k.address) : raw);
       this.showViewer("transcript", { view: "transcript", machine: machineOf(addr), path: plan.path, title: plan.title, live: st === "working" || st === "blocked", key: `tx-h-${addr}` });
       return;
     }

@@ -22,7 +22,7 @@ import {
   S, tc, alpha, icon, programIcon, avatar, statusMark, highlight, machineLabel, tabLabel, paneLabelOf, liveTitleOf,
   provider, bookmarks, VIEWS, findNode, current, chordParts, kbd,
   normHidden, isSpaceHidden, isTabHidden, patchHidden, updateHidden, getHidden, parentAddrOf,
-  terminalsByAddress, tabAttention, spaceAttention, getDismissed,
+  terminalsByAddress, agentAttention, effectiveStatus, tabAttention, spaceAttention, getDismissed,
   lsGet, lsSet,
 } from "./kit.js";
 import { commandRows, VAULTR_COMMANDS } from "./commands.js";
@@ -241,7 +241,7 @@ export default class Switcher extends View {
       items.push({
         key: `agent:${a.address}`, kind: "agent", label: agentLabel !== "Terminal" ? agentLabel : (a.program?.name || a.app || "agent"),
         context: `${a.program?.name ?? "agent"} · ${w ? ctxOf(w.space) : a.space_name ?? ""} / ${tl}`, words: `agent ${a.app ?? ""} ${tl}`,
-        status: a.status, bookmarked: isBm("terminal", a.address), terminal: a.address,
+        status: agentAttention(a, tmap, dis), bookmarked: isBm("terminal", a.address), terminal: a.address,
         lead: () => programIcon(a.program, S.icon), go: () => run("agent.focus", { terminal: a.address }),
       });
     }
@@ -251,10 +251,11 @@ export default class Switcher extends View {
     for (const t of terms) {
       const parentAddr = parentAddrOf(t);
       if (!parentAddr || parentAddr === t?.address || t.state !== "live") continue;
+      const rawSt = typeof t.status === "string" ? t.status : t.status?.state ?? null;
       items.push({
         key: `child:${t.address}`, kind: "child", label: t.name || t.program?.name || liveTitleOf(t) || t.address,
         context: `subagent of ${parentText(parentAddr)}`, words: `subagent ${t.program?.name ?? ""}`,
-        status: t.status ?? null, terminal: t.address, bookmarked: isBm("terminal", t.address),
+        status: effectiveStatus(rawSt, t.address, tmap), terminal: t.address, bookmarked: isBm("terminal", t.address),
         lead: () => programIcon(t.program, S.icon), go: () => run("terminal.peek", { terminal: t.address }),
       });
     }

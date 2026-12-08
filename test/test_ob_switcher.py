@@ -8,7 +8,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
-from node_stub import KIT_HELPERS_JS, call_module, local_imports
+from node_stub import KIT_HELPERS_JS, call_module, local_imports, run_module
 
 ROOT = home_guard.ROOT
 MODULE = os.path.join(ROOT, "mods", "ob-switcher", "commands.js")
@@ -513,7 +513,7 @@ class OverlayKeyContext(unittest.TestCase):
                 "machineLabel", "tabLabel", "paneLabelOf", "liveTitleOf", "feed", "bookmarks", "findNode", "current", "chordParts",
                 "kbd", "sessionTitleOf", "normHidden", "isSpaceHidden", "isTabHidden", "patchHidden",
                 "updateHidden", "getHidden", "parentAddrOf",
-                "terminalsByAddress", "tabAttention", "spaceAttention", "getDismissed",
+                "terminalsByAddress", "agentAttention", "effectiveStatus", "tabAttention", "spaceAttention", "getDismissed",
             ]
             Path(folder, "kit.js").write_text(
                 el_stub_js()
@@ -799,7 +799,7 @@ class SessionsModeAndFullSearch(unittest.TestCase):
                 "machineLabel", "tabLabel", "paneLabelOf", "liveTitleOf", "feed", "bookmarks", "findNode", "current", "chordParts",
                 "kbd", "sessionTitleOf", "normHidden", "isSpaceHidden", "isTabHidden", "patchHidden",
                 "updateHidden", "getHidden", "parentAddrOf",
-                "terminalsByAddress", "tabAttention", "spaceAttention", "getDismissed",
+                "terminalsByAddress", "agentAttention", "effectiveStatus", "tabAttention", "spaceAttention", "getDismissed",
             ]
             Path(folder, "kit.js").write_text(
                 el_stub_js()
@@ -877,6 +877,116 @@ class SessionsModeAndFullSearch(unittest.TestCase):
         )
         self.assertIn("tab:tab-wiki", got)
         self.assertNotIn("agent:t1", got)
+
+
+@unittest.skipUnless(NODE, "node is not installed")
+class EffectiveStatusSwitcher(unittest.TestCase):
+    """Switcher model() uses effectiveStatus/agentAttention for agent and child terminal rows."""
+
+    def test_scheduled_idle_agent_and_child_show_working_while_blocked_stays_blocked(self):
+        with tempfile.TemporaryDirectory(prefix="ob-switcher-eff-") as tmp:
+            p = Path(tmp)
+            kit_dir = Path(ROOT, "kit")
+            for f in kit_dir.glob("*.js"):
+                txt = f.read_text(encoding="utf-8")
+                if f.name == "kit.js":
+                    txt = local_imports(txt)
+                (p / f.name).write_text(txt, encoding="utf-8")
+            for name in ("main.js", "commands.js", "titles.js", "modes.js", "fuzzy_match.js"):
+                txt = Path(ROOT, "mods", "ob-switcher", name).read_text(encoding="utf-8")
+                if name == "main.js":
+                    txt = local_imports(txt)
+                (p / name).write_text(txt, encoding="utf-8")
+            (p / "gpui-kit.js").write_text(
+                el_stub_js() + "export class View {}\nexport const div = () => proxyEl();\nexport const svg = () => proxyEl();\nexport const image = () => proxyEl();\n",
+                encoding="utf-8",
+            )
+            (p / "gpui-base.js").write_text(
+                el_stub_js()
+                + "export const v_flex = () => proxyEl();\n"
+                + "export const h_flex = () => proxyEl();\n"
+                + "export const ScrollHandle = { new: () => ({ scroll_to_item() {} }) };\n"
+                + "export const Scrollbar = { vertical: () => proxyEl() };\n"
+                + "export const Input = { new: () => proxyEl() };\n"
+                + "export const InputState = { new: () => ({ on() {}, value() { return ''; }, set_value() {}, focus() {} }) };\n",
+                encoding="utf-8",
+            )
+            (p / "herdr.js").write_text(
+                "const S = globalThis.__SCENARIO__;\n"
+                "export const theme = () => ({});\n"
+                "export const props = () => ({ mode: 'go', overlay: 'sw-ov' });\n"
+                "export const run = () => {};\n"
+                "export const exec = async () => ({ code: 0, stdout: '' });\n"
+                "export const openOverlay = () => {};\n"
+                "export const closeOverlay = () => {};\n"
+                "export const nextCommand = () => new Promise(() => {});\n"
+                "export const shared = (k) => (S.shared ?? {})[k];\n"
+                "export const setShared = () => {};\n"
+                "export const spaces = () => S.spaces ?? [];\n"
+                "export const panes = () => S.panes ?? [];\n"
+                "export const agents = () => S.agents ?? [];\n"
+                "export const terminals = () => S.terminals ?? [];\n"
+                "export const focused = () => null;\n"
+                "export const layout = () => ({});\n"
+                "export const layouts = () => ['vaultr'];\n"
+                "export const home = () => '/srv/home';\n"
+                "export const appHome = () => '/app';\n"
+                "export const readTextFile = async () => null;\n"
+                "export const settings = () => ({ zoom: 1 });\n"
+                "export const commands = () => [];\n"
+                "export const keys = () => [];\n"
+                "export const window = () => ({ platform: 'linux' });\n",
+                encoding="utf-8",
+            )
+            scenario = {
+                "spaces": [{"id": "sp1", "name": "work", "tabs": [{"id": "tb1", "name": "tab1"}]}],
+                "panes": [
+                    {"pane": "p_cron", "tab": "tb1", "terminal": "t_cron", "status": "idle"},
+                    {"pane": "p_blk", "tab": "tb1", "terminal": "t_blk", "status": "blocked"},
+                ],
+                "agents": [
+                    {"address": "t_cron", "pane": "p_cron", "tab": "tb1", "space": "sp1", "status": "idle"},
+                    {"address": "t_blk", "pane": "p_blk", "tab": "tb1", "space": "sp1", "status": "blocked"},
+                ],
+                "terminals": [
+                    {"address": "t_cron", "state": "live", "status": "idle"},
+                    {"address": "t_blk", "state": "live", "status": "blocked"},
+                    {"address": "t_kid", "parent": "t_cron", "state": "live", "status": "idle", "name": "kid"},
+                ],
+                "shared": {
+                    "ob.subagents": {
+                        "v": 2,
+                        "providers": {"alpha": {"id": "alpha", "name": "Alpha", "noun": "Alpha agent", "caps": ["title"]}},
+                        "terms": {
+                            "t_cron": {"provider": "alpha", "scheduled": 1},
+                            "t_blk": {"provider": "alpha", "scheduled": 1},
+                            "t_kid": {"provider": "alpha", "scheduled": 1},
+                        },
+                        "runs": [],
+                        "subagents": [],
+                    },
+                },
+            }
+            code = (
+                "globalThis.localStorage = { getItem: () => null, setItem: () => {} };\n"
+                f"globalThis.__SCENARIO__ = {json.dumps(scenario)};\n"
+                f"const {{ default: Switcher }} = await import({json.dumps((p / 'main.js').as_uri())});\n"
+                "const sw = new Switcher();\n"
+                "const cx = { focus_handle: () => ({ focus() {} }), timer: { after() {} }, spawn() {}, notify() {} };\n"
+                "sw.init({}, cx);\n"
+                "const { byKey } = sw.model();\n"
+                "console.log(JSON.stringify({\n"
+                "  agentCron: byKey.get('agent:t_cron')?.status ?? null,\n"
+                "  agentBlk: byKey.get('agent:t_blk')?.status ?? null,\n"
+                "  childCron: byKey.get('child:t_kid')?.status ?? null,\n"
+                "}));\n"
+            )
+            got = run_module(code)
+            self.assertEqual(got, {
+                "agentCron": "working",
+                "agentBlk": "blocked",
+                "childCron": "working",
+            })
 
 
 if __name__ == "__main__":

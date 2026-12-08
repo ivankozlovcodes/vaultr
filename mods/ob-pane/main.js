@@ -17,7 +17,7 @@ import {
   layout, window as appWindow, openOverlay, closeOverlay, keys,
 } from "herdr";
 import {
-  S, tc, alpha, icon, iconButton, statusMark, needsYou, paneLabelOf, tabLabel, machineLabel, programIcon, openMenu,
+  S, tc, alpha, icon, iconButton, statusMark, needsYou, effectiveStatus, terminalsByAddress, paneLabelOf, tabLabel, machineLabel, programIcon, openMenu,
   subagentsOf, isBookmarked, toggleBookmark, bindingFor, chordLabel, tilde, stop,
   normHidden, isTabHidden, NODE, findNode, paneLightsLeftPad, isChildTerminalOf, provider, ago, copyText,
   locateCommand,
@@ -89,7 +89,7 @@ export default class PaneHeader extends View {
         space: x.space?.name ?? null,
         tab: tName,
         label: paneLabelOf(x.p, tName),
-        status: x.p.status ?? null,
+        status: x.addr ? effectiveStatus(x.p.status, x.addr) : (x.p.status ?? null),
       })}`);
       return;
     }
@@ -151,8 +151,12 @@ export default class PaneHeader extends View {
       if (!tab) return;
       const tName = tabLabel(tab, ps);
       const mine = ps.filter((q) => q.tab === tab.id);
+      const tmap = terminalsByAddress(terminals());
       openMenu([
-        ...mine.map((q) => ({ label: paneLabelOf(q, tName), icon: q.terminal ? "terminal" : "file-text", checked: q.pane === p.pane, hint: q.status && q.status !== "idle" ? q.status : undefined, command: "pane.focus", args: { pane: q.pane } })),
+        ...mine.map((q) => {
+          const st = q.terminal ? effectiveStatus(q.status, q.terminal, tmap) : q.status;
+          return { label: paneLabelOf(q, tName), icon: q.terminal ? "terminal" : "file-text", checked: q.pane === p.pane, hint: st && st !== "idle" ? st : undefined, command: "pane.focus", args: { pane: q.pane } };
+        }),
         { separator: true },
         { label: "Split right", icon: "split-right", command: "pane.split", args: { direction: "right", pane: p.pane } },
         { label: "Split down", icon: "split-down", command: "pane.split", args: { direction: "down", pane: p.pane } },
@@ -246,9 +250,11 @@ export default class PaneHeader extends View {
           .child("Zen")
       );
     }
+    const ts = addr ? terminals() : [];
+    const tmap = addr ? terminalsByAddress(ts) : null;
     if (addr) {
       const sub = subagentsOf(addr);
-      const kids = terminals().filter((tm) => isChildTerminalOf(tm, addr)).length;
+      const kids = ts.filter((tm) => isChildTerminalOf(tm, addr)).length;
       const live = sub.live + kids;
       const total = sub.total + kids;
       if (total > 0 && w >= 260) {
@@ -262,8 +268,9 @@ export default class PaneHeader extends View {
           .child(icon("subagents", S.iconXs))
           .child(live ? `${live} live` : String(total)));
       }
-      if (p.status === "blocked" && w >= 300) { right.push(needsYou()); rightW += 70; }
-      else if (p.status) { right.push(h_flex().w(18).flex_none().justify_center().child(statusMark(p.status)).tooltip(p.status)); rightW += 18; }
+      const st = effectiveStatus(p.status, addr, tmap);
+      if (st === "blocked" && w >= 300) { right.push(needsYou()); rightW += 70; }
+      else if (st) { right.push(h_flex().w(18).flex_none().justify_center().child(statusMark(st)).tooltip(st)); rightW += 18; }
     }
     if (this.hovered && w >= 300) {
       if (addr) {
@@ -275,7 +282,7 @@ export default class PaneHeader extends View {
     }
     // A child terminal's pane: Detach is always shown, in words when there is room, so the way back to the
     // background is not Close pane (that ends the agent).
-    if (addr && isChildTerminal(terminals().find((tm) => tm.address === addr))) {
+    if (addr && isChildTerminal(tmap.get(addr))) {
       const detach = () => run("terminal.park", { terminal: addr });
       if (w >= 300) {
         right.push(h_flex().id(`detach-${p.pane}`).h(20).px(6).gap(4).flex_none().items_center().rounded(S.radius).cursor_pointer()

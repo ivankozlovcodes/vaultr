@@ -12,7 +12,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
-from node_stub import call_module
+from node_stub import call_module, local_imports, run_module
 
 ROOT = home_guard.ROOT
 MOD = Path(ROOT, "mods", "ob-search")
@@ -577,6 +577,138 @@ class PaneNames(unittest.TestCase):
     def test_a_group_label_names_its_pane_by_the_kit_rule(self):
         self.assertIn("paneLabelOf(g.pane, tabLabel(g.tab, ps))", self.src)
         self.assertNotIn("paneName(g.pane)", self.src)
+
+
+@unittest.skipUnless(NODE, "node is not installed")
+class GroupEffectiveStatus(unittest.TestCase):
+    """Search result group rows use effectiveStatus() so scheduled/subagent-running panes show working."""
+
+    def test_scheduled_idle_pane_shows_working_and_blocked_stays_blocked(self):
+        with tempfile.TemporaryDirectory(prefix="ob-search-eff-") as tmp:
+            p = Path(tmp)
+            kit_dir = Path(ROOT, "kit")
+            for f in kit_dir.glob("*.js"):
+                txt = f.read_text(encoding="utf-8")
+                if f.name == "kit.js":
+                    txt = local_imports(txt)
+                (p / f.name).write_text(txt, encoding="utf-8")
+            for name in ("main.js", "transcripts.js"):
+                txt = (MOD / name).read_text(encoding="utf-8")
+                if name == "main.js":
+                    txt = local_imports(txt)
+                (p / name).write_text(txt, encoding="utf-8")
+            (p / "gpui-kit.js").write_text(
+                "export class View {}\n"
+                "export function mk(tag, extra = {}) {\n"
+                "  const rec = { tag, id: null, children: [], ...extra };\n"
+                "  const pr = new Proxy(() => pr, {\n"
+                "    get(_t, prop) {\n"
+                "      if (prop === '__rec') return rec;\n"
+                "      if (prop === 'id') return (v) => { rec.id = v; return pr; };\n"
+                "      if (prop === 'child') return (c) => { rec.children.push(c?.__rec ?? c); return pr; };\n"
+                "      if (prop === 'children') return (cs) => { for (const c of cs ?? []) rec.children.push(c?.__rec ?? c); return pr; };\n"
+                "      if (prop === 'when') return (c, fn) => { if (c) fn(pr); return pr; };\n"
+                "      if (prop === 'bg') return (c) => { rec.bg = c; return pr; };\n"
+                "      return () => pr;\n"
+                "    },\n"
+                "  });\n"
+                "  return pr;\n"
+                "}\n"
+                "export const div = () => mk('div');\n"
+                "export const svg = (path) => mk('svg', { path });\n"
+                "export const image = (path) => mk('image', { path });\n",
+                encoding="utf-8",
+            )
+            (p / "gpui-base.js").write_text(
+                "import { mk } from './gpui-kit.js';\n"
+                "export const h_flex = () => mk('h_flex');\n"
+                "export const v_flex = () => mk('v_flex');\n"
+                "export const Input = { new: () => mk('input') };\n"
+                "export const InputState = { new: () => ({ on() {}, value() { return ''; }, set_value() {}, focus() {} }) };\n"
+                "export const ScrollHandle = { new: () => ({ scroll_to_item() {} }) };\n"
+                "export const Scrollbar = { vertical: () => mk('scrollbar') };\n",
+                encoding="utf-8",
+            )
+            (p / "herdr.js").write_text(
+                "const S = globalThis.__SCENARIO__;\n"
+                "export const theme = () => ({ working: '#0f0', blocked: '#f00', done: '#0af', idle: '#888', dim: '#666', ansi2: '#0a0', foreground: '#fff', muted: '#aaa', background: '#111', chrome: '#111', border: '#222', hover: '#222', raised: '#181818', accent: '#44f', input: '#333' });\n"
+                "export const run = () => {};\n"
+                "export const exec = async () => ({ code: 0, stdout: '' });\n"
+                "export const hc = async () => ({ code: 0, stdout: '' });\n"
+                "export const openOverlay = () => {};\n"
+                "export const layout = () => ({});\n"
+                "export const shared = (k) => (S.shared ?? {})[k];\n"
+                "export const setShared = () => {};\n"
+                "export const keys = () => [];\n"
+                "export const spaces = () => S.spaces ?? [];\n"
+                "export const agents = () => [];\n"
+                "export const terminals = () => S.terminals ?? [];\n"
+                "export const panes = () => S.panes ?? [];\n"
+                "export const focused = () => null;\n"
+                "export const home = () => '/srv/home';\n"
+                "export const appHome = () => '/app';\n"
+                "export const readTextFile = async () => null;\n"
+                "export const window = () => ({ platform: 'linux' });\n"
+                "export const props = () => ({ slot: 'ob-search' });\n"
+                "export const nextCommand = () => new Promise(() => {});\n"
+                "export const settings = () => ({ zoom: 1 });\n",
+                encoding="utf-8",
+            )
+            scenario = {
+                "spaces": [{"id": "sp1", "name": "work", "tabs": [{"id": "tb1", "name": "t1"}, {"id": "tb2", "name": "t2"}, {"id": "tb3", "name": "t3"}]}],
+                "panes": [
+                    {"pane": "p_cron", "tab": "tb1", "terminal": "t_cron", "status": "idle"},
+                    {"pane": "p_blk", "tab": "tb2", "terminal": "t_blk", "status": "blocked"},
+                    {"pane": "p_idle", "tab": "tb3", "terminal": "t_idle", "status": "idle"},
+                ],
+                "terminals": [
+                    {"address": "t_cron", "state": "live", "status": "idle"},
+                    {"address": "t_blk", "state": "live", "status": "blocked"},
+                    {"address": "t_idle", "state": "live", "status": "idle"},
+                ],
+                "shared": {
+                    "ob.subagents": {
+                        "v": 2,
+                        "providers": {"alpha": {"id": "alpha", "name": "Alpha", "noun": "Alpha agent", "caps": ["title"]}},
+                        "terms": {
+                            "t_cron": {"provider": "alpha", "scheduled": 1},
+                            "t_blk": {"provider": "alpha", "scheduled": 1},
+                        },
+                        "runs": [],
+                        "subagents": [],
+                    },
+                },
+            }
+            code = (
+                "globalThis.localStorage = { getItem: () => null, setItem: () => {} };\n"
+                f"globalThis.__SCENARIO__ = {json.dumps(scenario)};\n"
+                f"const {{ default: Search }} = await import({json.dumps((p / 'main.js').as_uri())});\n"
+                f"const {{ theme }} = await import({json.dumps((p / 'herdr.js').as_uri())});\n"
+                "const view = new Search();\n"
+                "const cx = { focus_handle: () => ({ focus() {} }), timer: { after() {} }, spawn() {}, notify() {} };\n"
+                "view.init({}, cx);\n"
+                "const sp = globalThis.__SCENARIO__.spaces[0];\n"
+                "const ps = globalThis.__SCENARIO__.panes;\n"
+                "const inspectRow = (idx) => {\n"
+                "  const pane = ps[idx];\n"
+                "  const g = { addr: pane.terminal, pane, space: sp, tab: sp.tabs[idx], single: true, count: 1 };\n"
+                "  const rec = view.groupEl(g, theme()).__rec;\n"
+                "  const svgs = [], bgs = [];\n"
+                "  const walk = (n) => {\n"
+                "    if (!n || typeof n !== 'object') return;\n"
+                "    if (n.tag === 'svg' && n.path) svgs.push(n.path);\n"
+                "    if (n.bg) bgs.push(n.bg);\n"
+                "    for (const c of n.children ?? []) walk(c);\n"
+                "  };\n"
+                "  walk(rec);\n"
+                "  return { svgs, bgs };\n"
+                "};\n"
+                "console.log(JSON.stringify({ cron: inspectRow(0), blk: inspectRow(1), idle: inspectRow(2) }));\n"
+            )
+            got = run_module(code)
+            self.assertTrue(any(s.endswith("/spinner.svg") for s in got["cron"]["svgs"]), got["cron"])
+            self.assertIn("#f00", got["blk"]["bgs"])
+            self.assertFalse(any(s.endswith("/spinner.svg") for s in got["idle"]["svgs"]), got["idle"])
 
 
 if __name__ == "__main__":

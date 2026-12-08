@@ -28,7 +28,7 @@ export function sessionOf(address, ps = panes(), sp = spaces(), ts = terminals()
   const multiPane = Boolean(pane && tab && ps.filter((p) => p.tab === tab.id).length > 1);
   const part = pane?.name?.trim() || agent?.pane_name?.trim() || multiPane ? (paneTitle ?? tabTitle) : (tabTitle ?? paneTitle);
   const label = space ? `${space.name} / ${part || "?"}` : term?.name || term?.title || program?.name || address;
-  const rawStatus = agent?.status ?? (typeof term?.status === "string" ? term.status : term?.status?.state) ?? null;
+  const rawStatus = agent?.status ?? (typeof term?.status === "string" ? term.status : term?.status?.state) ?? pane?.status ?? null;
   const status = effectiveStatus(rawStatus, address, terminalsByAddress(ts));
   return { address, machine: machineOf(address), term, agent, pane, tab, space, label, program, status, live: term ? term.state === "live" : Boolean(pane) };
 }

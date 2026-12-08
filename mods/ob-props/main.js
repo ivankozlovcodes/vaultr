@@ -13,7 +13,7 @@ import { View, div } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle, Scrollbar } from "gpui-base";
 import { props, run, nextCommand, settings, hc, layout, focused, panes, spaces } from "herdr";
 import {
-  S, tc, alpha, icon, iconButton, badge, statusMark, normStatus, sectionHeader, emptyState, programIcon, feed,
+  S, tc, alpha, icon, iconButton, badge, statusMark, normStatus, effectiveStatus, terminalsByAddress, sectionHeader, emptyState, programIcon, feed,
   provider, machineLabel, machineOf, ago, dur, tilde, takeFocus, isShown, openView,
   feedLine, parentAddrOf, tabLabel,
   splitCmd, lsGet, lsSet, locateCommand,
@@ -303,9 +303,14 @@ export default class Props extends View {
         this.kv(t, "subagents", "Sub-agents", subAgents.length ? `${subAgents.length} agent${subAgents.length === 1 ? "" : "s"}` : "None", { color: subAgents.length ? t.accent : t.dim, onClick: subAgents.length ? () => openView("ob-outline", `term:${address}`) : null, after: [liveSub ? badge(`${liveSub} live`, "working") : null], tip: subAgents.length ? "Open in Outline" : undefined }),
       );
     }
+    const kidMap = kids.length ? terminalsByAddress() : null;
     this.section(t, rows, "relations", "RELATIONS", null, [
       this.kv(t, "parent", "Parent", parent ? sessionOf(parent)?.label ?? parent : "None", { color: parent ? t.accent : t.dim, onClick: parent ? () => revealTerminal(parent) : null, copy: parent ? "parent" : null, after: [parent ? div().text_size(S.textXs).text_color(t.dim).child(parent) : null] }),
-      ...kids.map((k, i) => this.kv(t, `kid-${i}`, i === 0 ? "Terminals" : "", k.name || k.title || k.address, { lead: statusMark(typeof k.status === "string" ? k.status : k.status?.state, 11), color: t.accent, onClick: () => run("terminal.peek", { terminal: k.address }), tip: "Peek", after: [div().text_size(S.textXs).text_color(t.dim).child(k.address)] })),
+      ...kids.map((k, i) => {
+        const raw = typeof k.status === "string" ? k.status : k.status?.state ?? null;
+        const kst = k.address ? effectiveStatus(raw, k.address, kidMap) : raw;
+        return this.kv(t, `kid-${i}`, i === 0 ? "Terminals" : "", k.name || k.title || k.address, { lead: statusMark(kst, 11), color: t.accent, onClick: () => run("terminal.peek", { terminal: k.address }), tip: "Peek", after: [div().text_size(S.textXs).text_color(t.dim).child(k.address)] });
+      }),
       ...relSubs,
     ]);
     if (this.transcriptOf(address)) this.usageSection(t, rows, address, subAgents, now);

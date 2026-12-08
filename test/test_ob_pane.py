@@ -7,6 +7,8 @@ import shutil
 import subprocess
 import unittest
 from pathlib import Path
+import tempfile
+from node_stub import local_imports, run_module
 
 ROOT = home_guard.ROOT
 DETACH = Path(ROOT, "mods", "ob-pane", "detach.js")
@@ -188,6 +190,154 @@ class PromptLogic(unittest.TestCase):
         self.assertEqual([x["text"] for x in r["t9"]["history"]], ["two", "one"])
         self.assertIsNone(r["t10"])
         self.assertIsNone(r["missing"])
+
+
+@unittest.skipUnless(NODE, "node is not installed")
+class EffectiveStatusHeader(unittest.TestCase):
+    """Pane header status mark, tooltip, crumb menu, and state command use effectiveStatus()."""
+
+    def _run_header(self, scenario):
+        with tempfile.TemporaryDirectory(prefix="ob-pane-eff-") as tmp:
+            p = Path(tmp)
+            kit_dir = Path(ROOT, "kit")
+            for f in kit_dir.glob("*.js"):
+                txt = f.read_text(encoding="utf-8")
+                if f.name == "kit.js":
+                    txt = local_imports(txt)
+                (p / f.name).write_text(txt, encoding="utf-8")
+            for name in ("main.js", "follow.js", "detach.js", "prompt.js"):
+                txt = Path(ROOT, "mods", "ob-pane", name).read_text(encoding="utf-8")
+                if name in ("main.js", "follow.js"):
+                    txt = local_imports(txt)
+                (p / name).write_text(txt, encoding="utf-8")
+            (p / "gpui-kit.js").write_text(
+                "export class View {}\n"
+                "export function mk(tag, extra = {}) {\n"
+                "  const rec = { tag, id: null, tooltip: null, children: [], ...extra };\n"
+                "  const pr = new Proxy(() => pr, {\n"
+                "    get(_t, prop) {\n"
+                "      if (prop === '__rec') return rec;\n"
+                "      if (prop === 'id') return (v) => { rec.id = v; return pr; };\n"
+                "      if (prop === 'tooltip') return (v) => { rec.tooltip = v; return pr; };\n"
+                "      if (prop === 'child') return (c) => { rec.children.push(c?.__rec ?? c); return pr; };\n"
+                "      if (prop === 'children') return (cs) => { for (const c of cs ?? []) rec.children.push(c?.__rec ?? c); return pr; };\n"
+                "      if (prop === 'when') return (c, fn) => { if (c) fn(pr); return pr; };\n"
+                "      return () => pr;\n"
+                "    },\n"
+                "  });\n"
+                "  return pr;\n"
+                "}\n"
+                "export const div = () => mk('div');\n"
+                "export const svg = (path) => mk('svg', { path });\n"
+                "export const image = (path) => mk('image', { path });\n",
+                encoding="utf-8",
+            )
+            (p / "gpui-base.js").write_text(
+                "import { mk } from './gpui-kit.js';\n"
+                "export const h_flex = () => mk('h_flex');\n"
+                "export const v_flex = () => mk('v_flex');\n"
+                "export const ScrollHandle = { new: () => ({}) };\n"
+                "export const Scrollbar = { vertical: () => mk('scrollbar') };\n",
+                encoding="utf-8",
+            )
+            (p / "herdr.js").write_text(
+                "const S = globalThis.__SCENARIO__;\n"
+                "export const menus = [];\n"
+                "export const theme = () => ({ working: '#0f0', blocked: '#f00', done: '#0af', idle: '#888', dim: '#666', ansi2: '#0a0', foreground: '#fff', muted: '#aaa', background: '#111', chrome: '#111', border: '#222', hover: '#222', raised: '#181818', accent: '#44f', input: '#333' });\n"
+                "export const run = () => {};\n"
+                "export const exec = async () => ({ code: 0, stdout: '' });\n"
+                "export const openOverlay = (o) => { menus.push(o); };\n"
+                "export const closeOverlay = () => {};\n"
+                "export const layout = () => ({});\n"
+                "export const shared = (k) => (k ? (S.shared ?? {})[k] : (S.shared ?? {}));\n"
+                "export const setShared = () => {};\n"
+                "export const keys = () => [];\n"
+                "export const spaces = () => S.spaces ?? [];\n"
+                "export const agents = () => S.agents ?? [];\n"
+                "export const terminals = () => S.terminals ?? [];\n"
+                "export const panes = () => S.panes ?? [];\n"
+                "export const focused = () => null;\n"
+                "export const home = () => '/srv/home';\n"
+                "export const appHome = () => '/app';\n"
+                "export const readTextFile = async () => null;\n"
+                "export const window = () => ({ platform: 'linux' });\n"
+                "export const props = () => S.props ?? {};\n"
+                "export const nextCommand = () => new Promise(() => {});\n"
+                "export const settings = () => ({ zoom: 1 });\n"
+                "export const notify = () => {};\n",
+                encoding="utf-8",
+            )
+            code = (
+                "globalThis.localStorage = { getItem: () => null, setItem: () => {} };\n"
+                f"globalThis.__SCENARIO__ = {json.dumps(scenario)};\n"
+                f"const {{ default: PaneHeader }} = await import({json.dumps((p / 'main.js').as_uri())});\n"
+                f"const {{ menus }} = await import({json.dumps((p / 'herdr.js').as_uri())});\n"
+                "const logs = [];\n"
+                "const origLog = console.log;\n"
+                "console.log = (...a) => logs.push(a.join(' '));\n"
+                "const view = new PaneHeader();\n"
+                "const cx = { focus_handle: () => ({ focus() {} }), timer: { after() {} }, spawn() {}, notify() {} };\n"
+                "view.init({}, cx);\n"
+                "const tree = view.header(cx, false).__rec;\n"
+                "view.command('state');\n"
+                "view.command(`crumb:${globalThis.__SCENARIO__.props.pane}@tab`);\n"
+                "console.log = origLog;\n"
+                "const svgs = [], tips = [], texts = [];\n"
+                "const walk = (n) => {\n"
+                "  if (typeof n === 'string') { texts.push(n); return; }\n"
+                "  if (!n || typeof n !== 'object') return;\n"
+                "  if (n.tag === 'svg' && n.path) svgs.push(n.path);\n"
+                "  if (n.tooltip) tips.push(n.tooltip);\n"
+                "  for (const c of n.children ?? []) walk(c);\n"
+                "};\n"
+                "walk(tree);\n"
+                "const stateLine = logs.find((l) => l.startsWith('ob-pane: state '));\n"
+                "const state = stateLine ? JSON.parse(stateLine.slice('ob-pane: state '.length)) : null;\n"
+                "const tabMenu = menus[0]?.props?.items ?? [];\n"
+                "console.log(JSON.stringify({ svgs, tips, texts, state, tabMenu }));\n"
+            )
+            return run_module(code)
+
+    def test_scheduled_idle_pane_renders_working_spinner_and_blocked_stays_blocked(self):
+        base_shared = {
+            "ob.subagents": {
+                "v": 2,
+                "providers": {"alpha": {"id": "alpha", "name": "Alpha", "noun": "Alpha agent", "caps": ["title"]}},
+                "terms": {
+                    "t_cron": {"provider": "alpha", "scheduled": 1},
+                    "t_blk": {"provider": "alpha", "scheduled": 1},
+                    "t_fail": {"provider": "alpha", "scheduled": 1},
+                },
+                "runs": [],
+                "subagents": [],
+            },
+        }
+        spaces = [{"id": "sp1", "name": "work", "tabs": [{"id": "tb1", "name": "tab1"}]}]
+        panes = [
+            {"pane": "p_cron", "tab": "tb1", "terminal": "t_cron", "status": "idle", "focused": True},
+            {"pane": "p_blk", "tab": "tb1", "terminal": "t_blk", "status": "blocked"},
+            {"pane": "p_fail", "tab": "tb1", "terminal": "t_fail", "status": "failed"},
+        ]
+        terms = [
+            {"address": "t_cron", "state": "live", "status": "idle"},
+            {"address": "t_blk", "state": "live", "status": "blocked"},
+            {"address": "t_fail", "state": "live", "status": "failed"},
+        ]
+        r_cron = self._run_header({"props": {"pane": "p_cron"}, "spaces": spaces, "panes": panes, "terminals": terms, "shared": base_shared})
+        self.assertTrue(any(s.endswith("/spinner.svg") for s in r_cron["svgs"]), r_cron["svgs"])
+        self.assertIn("working", r_cron["tips"])
+        self.assertEqual(r_cron["state"]["status"], "working")
+        cron_menu = next(it for it in r_cron["tabMenu"] if it.get("args", {}).get("pane") == "p_cron")
+        self.assertEqual(cron_menu.get("hint"), "working")
+
+        r_blk = self._run_header({"props": {"pane": "p_blk"}, "spaces": spaces, "panes": panes, "terminals": terms, "shared": base_shared})
+        self.assertIn("Needs you", r_blk["texts"])
+        self.assertEqual(r_blk["state"]["status"], "blocked")
+
+        r_fail = self._run_header({"props": {"pane": "p_fail"}, "spaces": spaces, "panes": panes, "terminals": terms, "shared": base_shared})
+        self.assertTrue(any(s.endswith("/circle-x.svg") for s in r_fail["svgs"]), r_fail["svgs"])
+        self.assertIn("failed", r_fail["tips"])
+        self.assertEqual(r_fail["state"]["status"], "failed")
 
 
 if __name__ == "__main__":

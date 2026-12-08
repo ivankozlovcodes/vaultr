@@ -6,8 +6,10 @@ import json
 import os
 import shutil
 import subprocess
+import tempfile
 import unittest
-from node_stub import run_module as run_node
+from pathlib import Path
+from node_stub import local_imports, run_module as run_node
 
 ROOT = home_guard.ROOT
 MOD = os.path.join(ROOT, "mods", "ob-recent")
@@ -401,6 +403,135 @@ class BatchedRecords(unittest.TestCase):
         self.assertIn("keepNewest(", src)
         push = src[src.index("  push("):src.index("  track(")]
         self.assertEqual(push.count("lsSet("), 1)
+
+
+class EffectiveStatusRecent(unittest.TestCase):
+    """ob-recent visit rows show effectiveStatus() and agent tracking does not log finished while scheduled."""
+
+    def test_scheduled_idle_visit_shows_working_and_does_not_emit_finished(self):
+        if not shutil.which("node"):
+            self.skipTest("node is not installed")
+        with tempfile.TemporaryDirectory(prefix="ob-recent-eff-") as tmp:
+            p = Path(tmp)
+            kit_dir = Path(ROOT, "kit")
+            for f in kit_dir.glob("*.js"):
+                txt = f.read_text(encoding="utf-8")
+                if f.name == "kit.js":
+                    txt = local_imports(txt)
+                (p / f.name).write_text(txt, encoding="utf-8")
+            for name in ("main.js", "events.js", "rows.js"):
+                txt = Path(MOD, name).read_text(encoding="utf-8")
+                if name == "main.js":
+                    txt = local_imports(txt)
+                (p / name).write_text(txt, encoding="utf-8")
+            (p / "gpui-kit.js").write_text(
+                "export class View {}\n"
+                "export function mk(tag, extra = {}) {\n"
+                "  const rec = { tag, id: null, bg: null, children: [], ...extra };\n"
+                "  const pr = new Proxy(() => pr, {\n"
+                "    get(_t, prop) {\n"
+                "      if (prop === '__rec') return rec;\n"
+                "      if (prop === 'id') return (v) => { rec.id = v; return pr; };\n"
+                "      if (prop === 'bg') return (c) => { rec.bg = c; return pr; };\n"
+                "      if (prop === 'child') return (c) => { rec.children.push(c?.__rec ?? c); return pr; };\n"
+                "      if (prop === 'children') return (cs) => { for (const c of cs ?? []) rec.children.push(c?.__rec ?? c); return pr; };\n"
+                "      if (prop === 'when') return (c, fn) => { if (c) fn(pr); return pr; };\n"
+                "      return () => pr;\n"
+                "    },\n"
+                "  });\n"
+                "  return pr;\n"
+                "}\n"
+                "export const div = () => mk('div');\n"
+                "export const svg = (path) => mk('svg', { path });\n"
+                "export const image = (path) => mk('image', { path });\n",
+                encoding="utf-8",
+            )
+            (p / "gpui-base.js").write_text(
+                "import { mk } from './gpui-kit.js';\n"
+                "export const h_flex = () => mk('h_flex');\n"
+                "export const v_flex = () => mk('v_flex');\n"
+                "export const ScrollHandle = { new: () => ({ scroll_to_item() {} }) };\n"
+                "export const Scrollbar = { vertical: () => mk('scrollbar') };\n",
+                encoding="utf-8",
+            )
+            (p / "herdr.js").write_text(
+                "const S = globalThis.__SCENARIO__;\n"
+                "export const theme = () => ({ working: '#0f0', blocked: '#f00', done: '#0af', idle: '#888', dim: '#666', ansi2: '#0a0', foreground: '#fff', muted: '#aaa', background: '#111', chrome: '#111', border: '#222', hover: '#222', raised: '#181818', accent: '#44f', input: '#333' });\n"
+                "export const run = () => {};\n"
+                "export const exec = async () => ({ code: 0, stdout: '' });\n"
+                "export const openOverlay = () => {};\n"
+                "export const layout = () => ({});\n"
+                "export const shared = (k) => (S.shared ?? {})[k];\n"
+                "export const setShared = () => {};\n"
+                "export const keys = () => [];\n"
+                "export const spaces = () => S.spaces ?? [];\n"
+                "export const agents = () => S.agents ?? [];\n"
+                "export const terminals = () => S.terminals ?? [];\n"
+                "export const panes = () => S.panes ?? [];\n"
+                "export const focused = () => null;\n"
+                "export const home = () => '/srv/home';\n"
+                "export const appHome = () => '/app';\n"
+                "export const readTextFile = async () => null;\n"
+                "export const window = () => ({ platform: 'linux' });\n"
+                "export const props = () => ({ slot: 'ob-recent' });\n"
+                "export const nextCommand = () => new Promise(() => {});\n"
+                "export const settings = () => ({ zoom: 1 });\n"
+                "export const notify = () => {};\n",
+                encoding="utf-8",
+            )
+            now = 1700000000000
+            scenario = {
+                "spaces": [{"id": "sp1", "name": "work", "tabs": [{"id": "tb1", "name": "tab1", "named": True}, {"id": "tb2", "name": "tab2", "named": True}]}],
+                "panes": [
+                    {"pane": "p_cron", "tab": "tb1", "terminal": "t_cron", "status": "idle"},
+                    {"pane": "p_blk", "tab": "tb2", "terminal": "t_blk", "status": "blocked"},
+                ],
+                "agents": [
+                    {"address": "t_cron", "pane": "p_cron", "tab": "tb1", "space": "sp1", "status": "working"},
+                    {"address": "t_blk", "pane": "p_blk", "tab": "tb2", "space": "sp1", "status": "blocked"},
+                ],
+                "terminals": [
+                    {"address": "t_cron", "state": "live", "status": "idle"},
+                    {"address": "t_blk", "state": "live", "status": "blocked"},
+                ],
+                "shared": {
+                    "ob.history": {
+                        "entries": [
+                            {"space": "sp1", "tab": "tb1", "pane": "p_cron", "terminal": "t_cron", "at": now - 1000},
+                            {"space": "sp1", "tab": "tb2", "pane": "p_blk", "terminal": "t_blk", "at": now - 500},
+                        ],
+                    },
+                    "ob.subagents": {
+                        "v": 2,
+                        "providers": {"alpha": {"id": "alpha", "name": "Alpha", "noun": "Alpha agent", "caps": ["title"]}},
+                        "terms": {
+                            "t_cron": {"provider": "alpha", "scheduled": 1},
+                            "t_blk": {"provider": "alpha", "scheduled": 1},
+                        },
+                        "runs": [],
+                        "subagents": [],
+                    },
+                },
+            }
+            code = (
+                "const store = new Map();\n"
+                "globalThis.localStorage = { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, v) };\n"
+                f"globalThis.__SCENARIO__ = {json.dumps(scenario)};\n"
+                f"const {{ default: Recent }} = await import({json.dumps((p / 'main.js').as_uri())});\n"
+                "const view = new Recent();\n"
+                "const cx = { focus_handle: () => ({ focus() {} }), timer: { every() {}, after() {} }, spawn() {}, notify() {} };\n"
+                "view.init({}, cx);\n"
+                "view.render(cx);\n"
+                "globalThis.__SCENARIO__.agents[0].status = 'idle';\n"
+                "view.render(cx);\n"
+                "const visits = view.items.filter((x) => x.kind === 'visit');\n"
+                "const agentEvents = view.events.filter((x) => x.kind === 'agent');\n"
+                "const byPane = Object.fromEntries(visits.map((v) => [v.pane, v.live?.paneStatus ?? null]));\n"
+                "console.log(JSON.stringify({ byPane, agentEvents }));\n"
+            )
+            got = run_node(code)
+            self.assertEqual(got["byPane"], {"p_cron": "working", "p_blk": "blocked"})
+            self.assertEqual(got["agentEvents"], [])
 
 
 if __name__ == "__main__":

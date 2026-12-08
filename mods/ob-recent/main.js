@@ -10,7 +10,7 @@ import { View, div } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle, Scrollbar } from "gpui-base";
 import { spaces, panes, agents, focused, run, theme, shared, props, nextCommand, settings, notify } from "herdr";
 import {
-  S, alpha, icon, programIcon, iconButton, sectionHeader, emptyState, statusMark, takeFocus, ago, mainAgents, placedTerminals,
+  S, alpha, icon, programIcon, iconButton, sectionHeader, emptyState, statusMark, effectiveStatus, terminalsByAddress, takeFocus, ago, mainAgents, placedTerminals,
   splitCmd, lsGet, lsSet, locateCommand,
 } from "./kit.js";
 import { agentChanges, newVisits, keepNewest } from "./events.js";
@@ -131,10 +131,13 @@ export default class Recent extends View {
     const now = Date.now();
     const sp = spaces(), ps = panes();
     const ag = agents();
+    const tmap = terminalsByAddress();
+    const effAgents = ag.map((a) => ({ ...a, status: effectiveStatus(a.status, a.address, tmap) }));
+    const effPanes = ps.map((p) => (p.terminal ? { ...p, status: effectiveStatus(p.status, p.terminal, tmap) } : p));
     const placed = placedTerminals(ps);
-    this.track(ag, placed, now, sp);
+    this.track(effAgents, placed, now, sp);
     this.mainAddrs = new Set(mainAgents(ag, placed).map((a) => a.address));
-    const world = { spaces: sp, panes: ps, agents: ag, mains: [...this.mainAddrs] };
+    const world = { spaces: sp, panes: effPanes, agents: effAgents, mains: [...this.mainAddrs] };
     let items = [...this.visits(now, sp, ps), ...this.events.filter((e) => e.kind === "agent")].filter((e) => e.at > this.clearedAt);
     items.sort((a, b) => b.at - a.at);
     // Back-to-back visits of the same pane read as one.

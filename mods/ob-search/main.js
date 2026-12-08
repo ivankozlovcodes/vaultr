@@ -15,6 +15,7 @@ import { v_flex, h_flex, Input, InputState, ScrollHandle, Scrollbar } from "gpui
 import { spaces, panes, terminals, focused, run, hc, theme, props, nextCommand, settings, openOverlay } from "herdr";
 import {
   S, alpha, icon, programIcon, iconButton, badge, treeRow, emptyState, inputFrame, openMenu, statusMark,
+  effectiveStatus, terminalsByAddress,
   takeFocus, tabLabel, paneLabelOf, machineOf, machineLabel, current, provider, matchQuery,
   splitCmd, lsGet, lsSet, locateCommand,
 } from "./kit.js";
@@ -348,15 +349,16 @@ export default class Search extends View {
     }
     return rows;
   }
-  groupEl(g, t) {
+  groupEl(g, t, tmap = null) {
     const open = !this.folded.has(g.addr);
     const machine = machineOf(g.addr);
+    const st = g.addr ? effectiveStatus(g.pane.status, g.addr, tmap) : g.pane.status;
     return treeRow({
       id: `grp-${g.addr}`, depth: 0, chevron: open,
       onToggle: (_e, cx) => { open ? this.folded.add(g.addr) : this.folded.delete(g.addr); cx.notify(); },
       lead: programIcon(g.pane.program, S.iconSm, t.muted), label: this.label(g), labelColor: t.foreground,
       after: machine && this.w >= 240 ? [div().flex_none().text_size(10.5).text_color(t.dim).child(machine)] : [],
-      right: [statusMark(g.pane.status && g.pane.status !== "idle" ? g.pane.status : null), badge(String(g.count), "accent")],
+      right: [statusMark(st && st !== "idle" ? st : null), badge(String(g.count), "accent")],
       onClick: (_e, cx) => { this.reveal(g); cx.notify(); },
     }).tooltip(`${machineLabel(machine)} · ${g.space.name} / ${tabLabel(g.tab, panes())} / ${paneLabelOf(g.pane, tabLabel(g.tab, panes()))}`);
   }
@@ -381,8 +383,9 @@ export default class Search extends View {
     const rows = [];
     this.rowIndex = new Map();
     const hits = [];
+    const tmap = this.results.length ? terminalsByAddress(terminals()) : null;
     for (const g of this.results) {
-      rows.push(this.groupEl(g, t));
+      rows.push(this.groupEl(g, t, tmap));
       if (this.folded.has(g.addr)) continue;
       const shown = this.expanded.has(g.addr) ? g.hits : g.hits.slice(0, SHOW);
       for (const line of shown) {
