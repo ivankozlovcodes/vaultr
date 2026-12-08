@@ -36,6 +36,11 @@ class ScriptError(unittest.TestCase):
     def test_publish_forwards_session_model(self):
         self.assertIn("model: str(info.model, 80)", main_src())
 
+    def test_publish_and_scan_forward_scheduled_count(self):
+        src = main_src()
+        self.assertIn("info.scheduled", src)
+        self.assertIn("scheduled", src[src.index("  scan(m, cx) {"):src.index("  publish(cx) {")])
+
 
 @unittest.skipUnless(NODE, "node is not installed")
 class MainAgentAt(unittest.TestCase):

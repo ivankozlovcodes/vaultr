@@ -560,6 +560,108 @@ class WorkingSubagentRecordRollup(unittest.TestCase):
             "tabCrossMachine": "working",
         })
 
+    def test_scheduled_tasks_promote_idle_and_done_to_working_without_overriding_blocked_or_failed(self):
+        pure = att("""(() => {
+            const live = { address: "t1", state: "live" };
+            const exited = { address: "t1", state: "exited" };
+            const schedChild = [{ address: "t2", parent: "t1", state: "live", status: "idle", scheduled: 1 }];
+            return {
+                idleSched: A.effectiveTermStatus("idle", live, null, A.attentionWord, null, 1),
+                doneSched: A.effectiveTermStatus("done", live, null, A.attentionWord, null, 2),
+                nullSched: A.effectiveTermStatus(null, live, null, A.attentionWord, null, 1),
+                blockedStays: A.effectiveTermStatus("blocked", live, null, A.attentionWord, null, 1),
+                failedStays: A.effectiveTermStatus("failed", live, null, A.attentionWord, null, 1),
+                errorStays: A.effectiveTermStatus("error", live, null, A.attentionWord, null, 1),
+                zeroNoRaise: A.effectiveTermStatus("idle", live, null, A.attentionWord, null, 0),
+                exitedNoRaise: A.effectiveTermStatus("idle", exited, null, A.attentionWord, null, 1),
+                childSchedRaisesParent: A.effectiveTermStatus("idle", live, null, A.attentionWord, schedChild, 0),
+                childSchedBlockedParentStays: A.effectiveTermStatus("blocked", live, null, A.attentionWord, schedChild, 0),
+            };
+        })()""")
+        self.assertEqual(pure, {
+            "idleSched": "working",
+            "doneSched": "working",
+            "nullSched": "working",
+            "blockedStays": "blocked",
+            "failedStays": "failed",
+            "errorStays": "error",
+            "zeroNoRaise": "idle",
+            "exitedNoRaise": "idle",
+            "childSchedRaisesParent": "working",
+            "childSchedBlockedParentStays": "blocked",
+        })
+
+        state = {
+            "terminals": [
+                {"address": "t_cron", "state": "live", "status": "idle"},
+                {"address": "t_done", "state": "live", "status": "done"},
+                {"address": "t_blk", "state": "live", "status": "blocked"},
+                {"address": "t_fail", "state": "live", "status": "failed"},
+                {"address": "t_plain", "state": "live", "status": "idle"},
+                {"address": "t_parent", "state": "live", "status": "idle"},
+                {"address": "t_kid", "parent": "t_parent", "state": "live", "status": "idle"},
+            ],
+            "shared": {
+                "ob.subagents": {
+                    "v": 2,
+                    "providers": {"alpha": {"id": "alpha", "name": "Alpha", "noun": "Alpha agent", "caps": ["title"]}},
+                    "terms": {
+                        "t_cron": {"provider": "alpha", "scheduled": 1},
+                        "t_done": {"provider": "alpha", "scheduled": 2},
+                        "t_blk": {"provider": "alpha", "scheduled": 1},
+                        "t_fail": {"provider": "alpha", "scheduled": 1},
+                        "t_plain": {"provider": "alpha", "scheduled": 0},
+                        "t_kid": {"provider": "alpha", "scheduled": 1},
+                    },
+                    "subagents": [],
+                    "runs": [],
+                },
+            },
+        }
+        got = run_kit("""
+            const tmap = K.terminalsByAddress();
+            const ps = [
+                { pane: "p1", tab: "tb1", terminal: "t_cron", status: "idle" },
+                { pane: "p2", tab: "tb2", terminal: "t_done", status: "done" },
+                { pane: "p3", tab: "tb3", terminal: "t_blk", status: "blocked" },
+                { pane: "p4", tab: "tb4", terminal: "t_plain", status: "idle" },
+                { pane: "p5", tab: "tb5", terminal: "t_parent", status: "idle" },
+            ];
+            const sp1 = { id: "sp1", status: "idle", tabs: [{ id: "tb1", status: "idle" }] };
+            const sp2 = { id: "sp2", status: "done", tabs: [{ id: "tb2", status: "done" }] };
+            const sp3 = { id: "sp3", status: "blocked", tabs: [{ id: "tb3", status: "blocked" }] };
+            const sp4 = { id: "sp4", status: "idle", tabs: [{ id: "tb4", status: "idle" }] };
+            const sp5 = { id: "sp5", status: "idle", tabs: [{ id: "tb5", status: "idle" }] };
+            return {
+                agCron: K.agentAttention({ address: "t_cron", status: "idle" }, tmap, {}),
+                agDone: K.agentAttention({ address: "t_done", status: "done" }, tmap, {}),
+                agBlk: K.agentAttention({ address: "t_blk", status: "blocked" }, tmap, {}),
+                agFail: K.agentAttention({ address: "t_fail", status: "failed" }, tmap, {}),
+                agPlain: K.agentAttention({ address: "t_plain", status: "idle" }, tmap, {}),
+                agParentOfSchedKid: K.agentAttention({ address: "t_parent", status: "idle" }, tmap, {}),
+                tabCron: K.tabAttention(sp1.tabs[0], ps, tmap, {}),
+                spaceCron: K.spaceAttention(sp1, ps, tmap, {}),
+                tabDone: K.tabAttention(sp2.tabs[0], ps, tmap, {}),
+                tabBlk: K.tabAttention(sp3.tabs[0], ps, tmap, {}),
+                tabPlain: K.tabAttention(sp4.tabs[0], ps, tmap, {}),
+                tabParentOfSchedKid: K.tabAttention(sp5.tabs[0], ps, tmap, {}),
+            };
+        """, state)
+        self.assertEqual(got, {
+            "agCron": "working",
+            "agDone": "working",
+            "agBlk": "blocked",
+            "agFail": "failed",
+            "agPlain": "idle",
+            "agParentOfSchedKid": "working",
+            "tabCron": "working",
+            "spaceCron": "working",
+            "tabDone": "working",
+            "tabBlk": "blocked",
+            "tabPlain": "idle",
+            "tabParentOfSchedKid": "working",
+        })
+
 
 if __name__ == "__main__":
     unittest.main()

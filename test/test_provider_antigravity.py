@@ -156,10 +156,13 @@ class AntigravityBoundaries(unittest.TestCase):
                     self.assertNotIn("os.environ", src)
                     self.assertNotIn("getenv", src)
                 self.assertNotIn("label", src.lower())
-                self.assertNotIn("conversations", src)
+                if p.name != "scan.py":
+                    self.assertNotIn("conversations", src)
         scan_src = _read_text(AGY_DIR / "scan.py")
         self.assertIn('os.path.join(HOME, ".gemini", "antigravity-cli")', scan_src)
         self.assertNotIn("OPT.get", scan_src.replace('OPT.get("fds")', ""))
+        if "conversations" in scan_src:
+            self.assertIn("?mode=ro", scan_src)
 
 
 class AntigravityIdentityAndTitles(unittest.TestCase):
@@ -357,6 +360,161 @@ class AntigravityIdentityAndTitles(unittest.TestCase):
         self.assertEqual(res_mac["errors"], [])
         self.assertEqual(sorted(res_mac["terms"].keys()), ["t_cfg_mac"])
         self.assertEqual(res_mac["terms"]["t_cfg_mac"]["model"], "modelx-5.2-medium")
+
+
+def _pb_varint(val):
+    out = bytearray()
+    v = int(val)
+    while True:
+        b = v & 0x7F
+        v >>= 7
+        if v:
+            out.append(b | 0x80)
+        else:
+            out.append(b)
+            break
+    return bytes(out)
+
+
+def _pb_bytes(field_num, data):
+    raw = data.encode("utf-8") if isinstance(data, str) else bytes(data)
+    return _pb_varint((field_num << 3) | 2) + _pb_varint(len(raw)) + raw
+
+
+def _pb_int(field_num, val):
+    return _pb_varint((field_num << 3) | 0) + _pb_varint(val)
+
+
+def _make_step_blobs(cid, idx, tool_name, args_obj, task_desc=None, short_desc=None, step_status=2):
+    tool_call = _pb_bytes(1, f"call_{idx}") + _pb_bytes(2, tool_name) + _pb_bytes(3, json.dumps(args_obj))
+    metadata = _pb_bytes(4, tool_call)
+    step_payload = _pb_int(1, 132) + _pb_int(4, step_status) + _pb_bytes(5, metadata)
+    task_details = None
+    if task_desc is not None:
+        task_details = _pb_bytes(1, f"{cid}/task-{idx}") + _pb_bytes(4, task_desc)
+        if short_desc is not None:
+            task_details += _pb_bytes(7, short_desc)
+    return metadata, task_details, step_payload
+
+
+def _make_conv_db(db_path, rows, wal=False):
+    db_path.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(str(db_path))
+    try:
+        if wal:
+            conn.execute("PRAGMA journal_mode=WAL")
+            conn.execute("PRAGMA wal_autocheckpoint=0")
+        conn.execute(
+            "CREATE TABLE steps ("
+            "idx INTEGER PRIMARY KEY, step_type INTEGER NOT NULL DEFAULT 0, "
+            "status INTEGER NOT NULL DEFAULT 0, metadata BLOB, task_details BLOB, step_payload BLOB)"
+        )
+        for idx, stype, status, meta, td, sp in rows:
+            conn.execute(
+                "INSERT INTO steps (idx, step_type, status, metadata, task_details, step_payload) VALUES (?, ?, ?, ?, ?, ?)",
+                (idx, stype, status, meta, td, sp),
+            )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+class AntigravityScheduledTasks(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(prefix="agy-sched-")
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.home = self.root / "home"
+        self.agy = self.home / ".gemini" / "antigravity-cli"
+        (self.agy / "presence").mkdir(parents=True)
+        self.scanner = _assemble("scan")
+
+    def _scan_one(self, cid, term="t_sched"):
+        lock = self.agy / "presence" / f"{cid}.lock"
+        lock.write_bytes(b"")
+        return _run_py(self.scanner, [json.dumps({
+            "procs": [{"pid": 960001, "term": term, "comm": "agy", "cwd": "/srv/work", "fds": [str(lock)]}],
+        })], self.home)
+
+    def test_detects_active_cron_and_timer_and_counts_multiple(self):
+        m1, td1, sp1 = _make_step_blobs(
+            CID_1, 10, "schedule",
+            {"CronExpression": "*/5 * * * *", "Prompt": "check status"},
+            task_desc="Cron: */5 * * * *, Prompt: check status",
+            short_desc="cron (every 5 minutes)",
+            step_status=2,
+        )
+        m2, td2, sp2 = _make_step_blobs(
+            CID_1, 11, "schedule",
+            {"DurationSeconds": 3600, "Prompt": "wake up"},
+            task_desc="Timer: 1h, Prompt: wake up",
+            short_desc="1h timer",
+            step_status=2,
+        )
+        _make_conv_db(self.agy / "conversations" / f"{CID_1}.db", [
+            (10, 132, 2, m1, td1, sp1),
+        ])
+        res_cron = self._scan_one(CID_1, "t_cron")
+        self.assertEqual(res_cron["errors"], [])
+        self.assertEqual(res_cron["terms"]["t_cron"].get("scheduled"), 1)
+
+        _make_conv_db(self.agy / "conversations" / f"{CID_2}.db", [
+            (10, 132, 2, m1, td1, sp1),
+            (11, 132, 2, m2, td2, sp2),
+        ])
+        res_both = self._scan_one(CID_2, "t_both")
+        self.assertEqual(res_both["errors"], [])
+        self.assertEqual(res_both["terms"]["t_both"].get("scheduled"), 2)
+
+    def test_ignores_finished_killed_and_non_schedule_running_steps(self):
+        m_done, td_done, sp_done = _make_step_blobs(
+            CID_1, 1, "schedule", {"DurationSeconds": 60, "Prompt": "done"},
+            task_desc="Timer: 1m, Prompt: done", step_status=3,
+        )
+        m_err, td_err, sp_err = _make_step_blobs(
+            CID_1, 2, "schedule", {"CronExpression": "0 * * * *", "Prompt": "killed"},
+            task_desc="Cron: 0 * * * *, Prompt: killed", step_status=7,
+        )
+        m_cmd, td_cmd, sp_cmd = _make_step_blobs(
+            CID_1, 3, "run_command",
+            {"CommandLine": "echo 'schedule Cron: */5 * * * * Timer: 1h'"},
+            task_desc="Cron: fake command output mentioning schedule and Timer: 1h",
+            step_status=2,
+        )
+        _make_conv_db(self.agy / "conversations" / f"{CID_1}.db", [
+            (1, 132, 3, m_done, td_done, sp_done),
+            (2, 132, 7, m_err, td_err, sp_err),
+            (3, 132, 2, m_cmd, td_cmd, sp_cmd),
+        ])
+        res = self._scan_one(CID_1, "t_idle")
+        self.assertEqual(res["errors"], [])
+        self.assertEqual(res["terms"]["t_idle"].get("scheduled", 0), 0)
+
+    def test_missing_corrupt_and_wal_conversation_db(self):
+        # Missing DB: no error, no file created
+        db_missing = self.agy / "conversations" / f"{CID_1}.db"
+        res_missing = self._scan_one(CID_1, "t_miss")
+        self.assertEqual(res_missing["errors"], [])
+        self.assertEqual(res_missing["terms"]["t_miss"].get("scheduled", 0), 0)
+        self.assertFalse(db_missing.exists())
+
+        # Corrupt DB: no error, scheduled == 0
+        db_missing.parent.mkdir(parents=True, exist_ok=True)
+        db_missing.write_bytes(b"corrupt sqlite bytes")
+        res_corrupt = self._scan_one(CID_1, "t_bad")
+        self.assertEqual(res_corrupt["errors"], [])
+        self.assertEqual(res_corrupt["terms"]["t_bad"].get("scheduled", 0), 0)
+
+        # WAL DB with active timer committed into WAL (uncheckpointed)
+        m_wal, td_wal, sp_wal = _make_step_blobs(
+            CID_2, 5, "schedule", {"DurationSeconds": 180, "Prompt": "wal timer"},
+            task_desc="Timer: 3m, Prompt: wal timer", short_desc="3m timer", step_status=2,
+        )
+        wal_db = self.agy / "conversations" / f"{CID_2}.db"
+        _make_conv_db(wal_db, [(5, 132, 2, m_wal, td_wal, sp_wal)], wal=True)
+        res_wal = self._scan_one(CID_2, "t_wal")
+        self.assertEqual(res_wal["errors"], [])
+        self.assertEqual(res_wal["terms"]["t_wal"].get("scheduled"), 1)
 
 
 class AntigravityReaderUnitTests(unittest.TestCase):

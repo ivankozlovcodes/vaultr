@@ -21,7 +21,7 @@ import { View, div } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle, Scrollbar } from "gpui-base";
 import { props, run, nextCommand, settings, exec, hc, machines, spaces, panes, layout, focused, terminals, notify } from "herdr";
 import {
-  S, tc, alpha, icon, iconButton, badge, statusMark, normStatus, sectionHeader, treeRow, emptyState, openMenu,
+  S, tc, alpha, icon, iconButton, badge, statusMark, normStatus, effectiveStatus, sectionHeader, treeRow, emptyState, openMenu,
   programIcon, feed, provider, machineLabel, machineOf, ago, dur, fmtTokens, fmtCost, takeFocus,
   isBookmarked, toggleBookmark, isShown, base, stop, feedLine, paneLabelOf, tabLabel, cleanTitle, liveTitleOf,
   sessionTitleOf, tilde,
@@ -361,7 +361,8 @@ class Panel {
 
   // ---------------------------------------------------------------- model
   kidActive(k) {
-    const s = normStatus(typeof k?.status === "string" ? k.status : k?.status?.state);
+    const raw = typeof k?.status === "string" ? k.status : k?.status?.state ?? null;
+    const s = normStatus(k?.address ? effectiveStatus(raw, k.address) : raw);
     return s === "working" || s === "blocked";
   }
 
@@ -514,7 +515,8 @@ class Panel {
   }
 
   childRow(t, k, depth, rootAddr = null) {
-    const st = normStatus(typeof k.status === "string" ? k.status : k.status?.state ?? null);
+    const rawSt = typeof k.status === "string" ? k.status : k.status?.state ?? null;
+    const st = normStatus(k.address ? effectiveStatus(rawSt, k.address) : rawSt);
     const name = this.childTitle(k);
     const slug = cleanTitle(k.name);
     const showSlug = Boolean(slug && slug !== name);
@@ -673,7 +675,8 @@ class Panel {
     if (cwdStr && this.w >= 240) after.push(div().min_w(0).flex_shrink(100).truncate().text_size(S.textXs).text_color(t.dim).child(cwdStr));
     const right = [];
     if (p.zoomed) right.push(icon("maximize", S.iconXs, t.accent));
-    if (p.status && p.status !== "idle") right.push(statusMark(p.status, S.iconSm));
+    const st = p.terminal ? effectiveStatus(p.status, p.terminal) : p.status;
+    if (st && st !== "idle") right.push(statusMark(st, S.iconSm));
     if (pinnedHere) right.push(icon("pin", S.iconXs, t.accent));
     const lead = p.program ? programIcon(p.program, S.iconSm, t.muted) : icon(p.terminal ? "terminal" : "file-text", S.iconSm, t.muted);
     return treeRow({

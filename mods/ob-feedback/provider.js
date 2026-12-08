@@ -220,6 +220,9 @@ export function makeProvider({ feed, exec, readTextFile, appHome }) {
             }))
         : [];
       const title = info.title ?? info.name ?? null;
+      const scheduled = typeof info.scheduled === "number" && Number.isFinite(info.scheduled) && info.scheduled > 0
+        ? Math.floor(info.scheduled)
+        : 0;
       out.push({
         address,
         machine: info.machine !== undefined ? normMachine(info.machine) : machineOfAddr(address),
@@ -230,6 +233,7 @@ export function makeProvider({ feed, exec, readTextFile, appHome }) {
         session: sess,
         transcript,
         prompts,
+        scheduled,
         lastTool: info.lastTool ?? null,
         pid: info.pid ?? null,
         cwd: info.cwd ?? null,

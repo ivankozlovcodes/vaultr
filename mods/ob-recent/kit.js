@@ -243,14 +243,18 @@ function liveDescendants(addr, map) {
 }
 
 // Effective status before dismissal: raises an idle/done/ok terminal to "working"/"blocked" when a live record,
-// live provider sub-agent, or live hc child terminal says so.
+// live provider sub-agent, live hc child terminal, or active scheduled task says so.
 export function effectiveStatus(raw, addr, tmap = null) {
   if (!addr) return raw ?? null;
   const map = tmap ?? terminalsByAddress();
   const term = map.get(addr) ?? null;
   const subs = provider.subagents({ parent: addr });
-  const kids = liveDescendants(addr, map);
-  return effectiveTermStatus(raw ?? null, term, subs, normStatus, kids);
+  const kids = liveDescendants(addr, map)?.map((k) => {
+    const ks = provider.session(k.address)?.scheduled ?? 0;
+    return ks > 0 ? { ...k, scheduled: ks } : k;
+  }) ?? null;
+  const scheduled = provider.session(addr)?.scheduled ?? 0;
+  return effectiveTermStatus(raw ?? null, term, subs, normStatus, kids, scheduled);
 }
 export function agentAttention(a, tmap = null, dis = null) {
   if (!a) return null;

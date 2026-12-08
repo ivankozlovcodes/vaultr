@@ -1634,7 +1634,8 @@ def run_obc(body):
             encoding="utf-8",
         )
         kit = ["machineOf", "tabLabel", "paneName", "dur", "ago", "fmtTokens", "fmtCost", "normStatus", "copyText", "base", "hasMod",
-               "parentAddrOf", "isChildTerminalOf", "getHidden", "updateHidden", "patchHidden", "normHidden", "isSpaceHidden", "isTabHidden"]
+               "parentAddrOf", "isChildTerminalOf", "getHidden", "updateHidden", "patchHidden", "normHidden", "isSpaceHidden", "isTabHidden",
+               "terminalsByAddress"]
         Path(folder, "kit.js").write_text(
             f"export {{ followTarget }} from {json.dumps(FOLLOW.as_uri())};\n"
             'import { makeProvider } from "./provider.js";\n'
@@ -1642,6 +1643,7 @@ def run_obc(body):
             "const st = { feed: null, records: {} };\n"
             "export const __setKit = (patch) => Object.assign(st, patch);\n"
             + "".join(f"export const {n} = () => null;\n" for n in kit)
+            + "export const effectiveStatus = (raw) => raw ?? null;\n"
             + "export const feed = () => st.feed;\n"
             + "export const liveRecords = () => new Map(Object.entries(st.records));\n"
             + 'export const provider = makeProvider({ feed, exec: async () => ({ code: 1 }), readTextFile: async () => null, appHome: () => "/tmp" });\n',

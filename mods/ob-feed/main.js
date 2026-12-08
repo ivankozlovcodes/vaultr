@@ -167,8 +167,9 @@ export default class Feed extends View {
           this.scriptError = null;
           if (r.providers) this.providers = r.providers;
           const data = r.data;
-          const hasLive = (data?.runs ?? []).some((x) => x?.live);
-          this.res[k] = { ok: true, at: Date.now(), ms: r.ms ?? 0, error: data.errors?.length ? str(String(data.errors[0]), 200) : null, data, hasLive, stale: false };
+          const hasLive = (data?.runs ?? []).some((x) => x?.live)
+            || Object.values(data?.terms && typeof data.terms === "object" ? data.terms : {}).some((x) => Number(x?.scheduled) > 0);
+          this.res[k] = { ok: true, at: Date.now(), ms: r.ms ?? 0, error: data.errors?.length ? str(data.errors[0], 200) : null, data, hasLive, stale: false };
         } else {
           this.res[k] = { ok: false, at: Date.now(), ms: r.ms ?? 0, error: str(String(r.error ?? "scan failed"), 200), data: this.res[k]?.data ?? null, hasLive: false, stale: false };
         }
@@ -222,7 +223,9 @@ export default class Feed extends View {
         const turns = arr(info.turns).slice(-12)
           .map((t) => (t && typeof t === "object" ? { step: num(t.step), text: str(t.text, 160) ?? "", full: str(t.full ?? t.text, 1600) ?? "", ts: str(t.ts, 40) ?? num(t.ts) } : null))
           .filter((t) => t && t.text);
+        const scheduled = Math.max(0, Math.floor(num(info.scheduled) ?? 0));
         terms[addr] = { provider: prov, pid: num(info.pid), cwd: str(info.cwd, 600), session: str(info.session, 600), sessionGuess: Boolean(info.guess), name: str(info.name, 120), model: str(info.model, 80), transcript: str(info.transcript, 600), updatedAt: num(info.updatedAt), turns,
+          ...(scheduled > 0 ? { scheduled } : {}),
           lastTool: info.lastTool && typeof info.lastTool === "object" ? { tool: str(info.lastTool.tool, 40), args: str(info.lastTool.args, 40) } : null };
         for (const a of arr(info.agents)) {
           if (!a || typeof a.id !== "string") continue;

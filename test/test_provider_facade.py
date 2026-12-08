@@ -200,6 +200,28 @@ return {
         self.assertEqual(got["t4Prompts"], [])
         self.assertEqual(got["t5Prompts"], [])
 
+    def test_session_exposes_scheduled_count_defaulting_to_zero(self):
+        got = run_facade(PROVIDERS_SETUP + """
+const feedData = {
+  v: 2,
+  providers: PROVIDERS,
+  terms: {
+    t1: { provider: "alpha", name: "Active cron", scheduled: 2 },
+    t2: { provider: "alpha", name: "Idle session" },
+    t3: { provider: "alpha", name: "Invalid scheduled", scheduled: -1 },
+    t4: { provider: "alpha", name: "Fractional scheduled", scheduled: 1.9 },
+  },
+};
+const p = makeProvider({ feed: () => feedData, exec: async () => ({ code: 0, stdout: "{}" }), readTextFile, appHome: () => "/app" });
+return {
+  t1: p.session("t1").scheduled,
+  t2: p.session("t2").scheduled,
+  t3: p.session("t3").scheduled,
+  t4: p.session("t4").scheduled,
+};
+""")
+        self.assertEqual(got, {"t1": 2, "t2": 0, "t3": 0, "t4": 1})
+
 
 @unittest.skipUnless(NODE, "node is not installed")
 class ProviderFacadeAsync(unittest.TestCase):

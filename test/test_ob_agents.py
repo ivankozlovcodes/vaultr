@@ -193,5 +193,104 @@ class LeadPaneSessionTitles(unittest.TestCase):
         self.assertEqual(got, ["review-bot", "review-bot"])
 
 
+class ScheduledAgentGrouping(unittest.TestCase):
+    def test_scheduled_idle_agent_groups_under_working_while_blocked_stays_needs_you(self):
+        with tempfile.TemporaryDirectory(prefix="ob-agents-sched-") as tmp:
+            p = Path(tmp)
+            kit_dir = Path(ROOT, "kit")
+            for f in kit_dir.glob("*.js"):
+                txt = f.read_text(encoding="utf-8")
+                if f.name == "kit.js":
+                    txt = local_imports(txt)
+                (p / f.name).write_text(txt, encoding="utf-8")
+            (p / "main.js").write_text(local_imports(Path(MAIN).read_text(encoding="utf-8")), encoding="utf-8")
+            (p / "gpui-kit.js").write_text(
+                "export class View {}\n"
+                "const el = () => new Proxy(() => el(), { get: () => el });\n"
+                "export const div = el, svg = el, image = el;\n",
+                encoding="utf-8",
+            )
+            (p / "gpui-base.js").write_text(
+                "const el = () => new Proxy(() => el(), { get: () => el });\n"
+                "export const h_flex = el, v_flex = el;\n"
+                "export const ScrollHandle = { new: () => ({ scroll_to_item() {} }) };\n"
+                "export const Scrollbar = { vertical: el };\n",
+                encoding="utf-8",
+            )
+            (p / "herdr.js").write_text(
+                "const S = globalThis.__SCENARIO__;\n"
+                "export const theme = () => ({});\n"
+                "export const run = () => {};\n"
+                "export const exec = async () => ({ code: 0, stdout: '' });\n"
+                "export const openOverlay = () => {};\n"
+                "export const closeOverlay = () => {};\n"
+                "export const layout = () => ({});\n"
+                "export const shared = (k) => (S.shared ?? {})[k];\n"
+                "export const setShared = () => {};\n"
+                "export const keys = () => [];\n"
+                "export const spaces = () => S.spaces ?? [];\n"
+                "export const agents = () => S.agents ?? [];\n"
+                "export const terminals = () => S.terminals ?? [];\n"
+                "export const panes = () => S.panes ?? [];\n"
+                "export const focused = () => null;\n"
+                "export const home = () => '/srv/home';\n"
+                "export const appHome = () => '/app';\n"
+                "export const readTextFile = async () => null;\n"
+                "export const window = () => ({ platform: 'linux' });\n"
+                "export const props = () => ({});\n"
+                "export const nextCommand = () => new Promise(() => {});\n"
+                "export const settings = () => ({ zoom: 1 });\n"
+                "export const setAgentOrder = () => {};\n",
+                encoding="utf-8",
+            )
+            scenario = {
+                "agents": [
+                    {"address": "t_cron", "pane": "p1", "tab": "tb1", "space": "sp1", "space_name": "work", "status": "idle", "seq": 1},
+                    {"address": "t_idle", "pane": "p2", "tab": "tb2", "space": "sp1", "space_name": "work", "status": "idle", "seq": 2},
+                    {"address": "t_blk", "pane": "p3", "tab": "tb3", "space": "sp1", "space_name": "work", "status": "blocked", "seq": 3},
+                ],
+                "panes": [
+                    {"pane": "p1", "tab": "tb1", "terminal": "t_cron", "status": "idle"},
+                    {"pane": "p2", "tab": "tb2", "terminal": "t_idle", "status": "idle"},
+                    {"pane": "p3", "tab": "tb3", "terminal": "t_blk", "status": "blocked"},
+                ],
+                "terminals": [
+                    {"address": "t_cron", "state": "live", "status": "idle"},
+                    {"address": "t_idle", "state": "live", "status": "idle"},
+                    {"address": "t_blk", "state": "live", "status": "blocked"},
+                ],
+                "spaces": [
+                    {"id": "sp1", "name": "work", "tabs": [{"id": "tb1"}, {"id": "tb2"}, {"id": "tb3"}]},
+                ],
+                "shared": {
+                    "ob.subagents": {
+                        "v": 2,
+                        "providers": {"alpha": {"id": "alpha", "name": "Alpha", "noun": "Alpha agent", "caps": ["title"]}},
+                        "terms": {
+                            "t_cron": {"provider": "alpha", "scheduled": 1},
+                            "t_blk": {"provider": "alpha", "scheduled": 1},
+                        },
+                        "runs": [],
+                        "subagents": [],
+                    },
+                },
+            }
+            code = (
+                "globalThis.localStorage = { getItem: () => null, setItem: () => {} };\n"
+                f"globalThis.__SCENARIO__ = {json.dumps(scenario)};\n"
+                f"const {{ default: Agents }} = await import({json.dumps((p / 'main.js').as_uri())});\n"
+                "const view = new Agents();\n"
+                "view.init({}, { focus_handle: () => ({}), timer: { every() {} }, spawn() {} });\n"
+                "const { groups } = view.listModel(Date.now(), false);\n"
+                "console.log(JSON.stringify(groups.map((g) => ({ label: g.label, members: g.members.map((m) => [m.address, m.status]) }))));\n"
+            )
+            got = run_node(code)
+            self.assertEqual(got, [
+                {"label": "Needs you", "members": [["t_blk", "blocked"]]},
+                {"label": "Working", "members": [["t_cron", "working"]]},
+                {"label": "Idle", "members": [["t_idle", "idle"]]},
+            ])
+
+
 if __name__ == "__main__":
     unittest.main()

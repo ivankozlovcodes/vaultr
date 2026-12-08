@@ -379,6 +379,95 @@ class StatusRender(unittest.TestCase):
         self.assertEqual(agent_texts, ["1 needs you", "1 working", "1 idle"])
         self.assertEqual(agents_node["tooltip"], "Open Agents")
 
+    def test_scheduled_idle_agent_renders_as_working_through_real_kit(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp)
+            kit_dir = Path(ROOT, "kit")
+            for f in kit_dir.glob("*.js"):
+                txt = f.read_text(encoding="utf-8")
+                if f.name == "kit.js":
+                    txt = local_imports(txt)
+                (p / f.name).write_text(txt, encoding="utf-8")
+            shutil.copy(FIT, p / "fit.js")
+            (p / "main.js").write_text(local_imports(read_main()), encoding="utf-8")
+            (p / "gpui-kit.js").write_text(
+                "export class View {}\n"
+                "const el = () => new Proxy(() => el(), { get: () => el });\n"
+                "export const div = el, svg = el, image = el;\n",
+                encoding="utf-8",
+            )
+            (p / "gpui-base.js").write_text(
+                "const el = () => new Proxy(() => el(), { get: () => el });\n"
+                "export const h_flex = el, v_flex = el;\n",
+                encoding="utf-8",
+            )
+            (p / "herdr.js").write_text(
+                "const S = globalThis.__SCENARIO__;\n"
+                "export const theme = () => ({});\n"
+                "export const run = () => {};\n"
+                "export const exec = async () => ({ code: 0, stdout: '' });\n"
+                "export const openOverlay = () => {};\n"
+                "export const closeOverlay = () => {};\n"
+                "export const layout = () => ({});\n"
+                "export const shared = (k) => (S.shared ?? {})[k];\n"
+                "export const setShared = () => {};\n"
+                "export const keys = () => [];\n"
+                "export const spaces = () => S.spaces ?? [];\n"
+                "export const agents = () => S.agents ?? [];\n"
+                "export const terminals = () => S.terminals ?? [];\n"
+                "export const panes = () => S.panes ?? [];\n"
+                "export const focused = () => null;\n"
+                "export const home = () => '/srv/home';\n"
+                "export const appHome = () => '/app';\n"
+                "export const readTextFile = async () => null;\n"
+                "export const window = () => ({ platform: 'linux' });\n"
+                "export const nextCommand = () => new Promise(() => {});\n"
+                "export const settings = () => ({ zoom: 1 });\n"
+                "export const notify = () => {};\n",
+                encoding="utf-8",
+            )
+            scenario = {
+                "agents": [
+                    {"address": "t_cron", "pane": "p1", "tab": "tb1", "space": "sp1", "status": "idle"},
+                    {"address": "t_idle", "pane": "p2", "tab": "tb2", "space": "sp1", "status": "idle"},
+                    {"address": "t_blk", "pane": "p3", "tab": "tb3", "space": "sp1", "status": "blocked"},
+                ],
+                "panes": [
+                    {"pane": "p1", "tab": "tb1", "terminal": "t_cron", "status": "idle"},
+                    {"pane": "p2", "tab": "tb2", "terminal": "t_idle", "status": "idle"},
+                    {"pane": "p3", "tab": "tb3", "terminal": "t_blk", "status": "blocked"},
+                ],
+                "terminals": [
+                    {"address": "t_cron", "state": "live", "status": "idle"},
+                    {"address": "t_idle", "state": "live", "status": "idle"},
+                    {"address": "t_blk", "state": "live", "status": "blocked"},
+                ],
+                "spaces": [
+                    {"id": "sp1", "name": "work", "tabs": [{"id": "tb1"}, {"id": "tb2"}, {"id": "tb3"}]},
+                ],
+                "shared": {
+                    "ob.subagents": {
+                        "v": 2,
+                        "providers": {"alpha": {"id": "alpha", "name": "Alpha", "noun": "Alpha agent", "caps": ["title"]}},
+                        "terms": {
+                            "t_cron": {"provider": "alpha", "scheduled": 1},
+                            "t_blk": {"provider": "alpha", "scheduled": 1},
+                        },
+                        "runs": [],
+                        "subagents": [],
+                    },
+                },
+            }
+            code = (
+                f"globalThis.__SCENARIO__ = {json.dumps(scenario)};\n"
+                f"const {{ default: Status }} = await import({json.dumps((p / 'main.js').as_uri())});\n"
+                "const view = new Status();\n"
+                "view.init({}, { spawn() {}, notify() {} });\n"
+                "console.log(JSON.stringify(view.snapshot().counts));\n"
+            )
+            got = run_module(code)
+            self.assertEqual(got, {"blocked": 1, "working": 1, "done": 0, "idle": 1})
+
 
 class LogoAssets(unittest.TestCase):
     def test_readme_and_kit_logo_assets_are_present_and_maskless(self):

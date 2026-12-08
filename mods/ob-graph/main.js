@@ -195,8 +195,9 @@ export default class Graph extends View {
     for (const r of runs) sub(`r:${r.key}`, "r", `${runTitle(r)} · ${r.short}`, r.state, r.live, r.parent, r.machine, r.pending ? { run: r } : { run: r, feedAt: f?.at });
     for (const c of subAgents) sub(`c:${c.key}`, "c", c.desc || c.type || c.id, c.live ? (c.state === "blocked" ? "blocked" : "working") : "ok", c.live, c.parent, c.machine, { subagent: c, feedAt: c.updatedAt != null ? f?.at : undefined });
     for (const k of hcChildren(null)) {
-      // An hc child is active by the status hc reports (working, blocked); no status, or an idle or done one, is not.
-      const st = typeof k.status === "string" ? k.status : k.status?.state ?? null;
+      // An hc child is active by its effective status (working, blocked, or active scheduled tasks); no status, idle, or done is not.
+      const rawSt = typeof k.status === "string" ? k.status : k.status?.state ?? null;
+      const st = effectiveStatus(rawSt, k.address, tmap);
       sub(`h:${k.address}`, "h", k.name || liveTitleOf(k) || k.address, st, activeStatus(st) != null, k.parent, machineOf(k.address), { address: k.address });
     }
     // A sub-agent is drawn when its parent is: a machine in the graph, or a sub-agent that is drawn.

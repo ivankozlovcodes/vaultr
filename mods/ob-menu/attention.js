@@ -104,9 +104,10 @@ const EFF_RANK = { blocked: 4, failed: 3, working: 2, done: 1, idle: 0, ok: 0, s
 
 const rawStatusWord = (s) => (typeof s === "string" ? s : s?.state ?? null);
 
-// Effective status of a terminal/agent when its sub-agent records, provider sub-agents, or live hc child terminals
-// are still active: raises an idle/done/ok/null parent to "working" or "blocked" while keeping "blocked"/"failed" on top.
-export function effectiveTermStatus(rawStatus, term, subagents = null, normFn = attentionWord, childTerms = null) {
+// Effective status of a terminal/agent when its sub-agent records, provider sub-agents, live hc child terminals,
+// or active scheduled tasks are still active: raises an idle/done/ok/null parent to "working" or "blocked" while
+// keeping "blocked"/"failed" on top.
+export function effectiveTermStatus(rawStatus, term, subagents = null, normFn = attentionWord, childTerms = null, scheduled = 0) {
   const base = rawStatus ?? null;
   const termLive = !term || !term.state || term.state === "live";
   if (!termLive) return base;
@@ -136,11 +137,15 @@ export function effectiveTermStatus(rawStatus, term, subagents = null, normFn = 
     for (const child of childTerms) {
       if (!child || (child.state && child.state !== "live")) continue;
       const childRaw = rawStatusWord(child.status);
-      const childEff = child.records && typeof child.records === "object"
-        ? effectiveTermStatus(childRaw, child, null, normFn, null)
+      const childSched = typeof child.scheduled === "number" && Number.isFinite(child.scheduled) ? child.scheduled : 0;
+      const childEff = (child.records && typeof child.records === "object") || childSched > 0
+        ? effectiveTermStatus(childRaw, child, null, normFn, null, childSched)
         : childRaw;
       bump(normFn(childEff));
     }
+  }
+  if (typeof scheduled === "number" && Number.isFinite(scheduled) && scheduled > 0) {
+    bump("working");
   }
   return best;
 }

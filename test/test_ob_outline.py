@@ -831,6 +831,8 @@ def run_outline_obc(body, state):
             'export const followTarget = () => ({ terminal: null, last: null });\n'
             'export const termStatus = (t, fb = null) => fb ?? (typeof t?.status === "string" ? t.status : t?.status?.state) ?? null;\n'
             'export const matchRecordId = (a, b) => Boolean(a && b) && a === b;\n'
+            'export const terminalsByAddress = (ts = []) => new Map((ts || []).filter((t) => t?.address).map((t) => [t.address, t]));\n'
+            'export const effectiveStatus = (raw, addr) => ((raw === "idle" || raw === "done" || raw == null) && (provider.session(addr)?.scheduled ?? 0) > 0 ? "working" : (raw ?? null));\n'
         )
         Path(folder, "kit.js").write_text(kit_js, encoding="utf-8")
         code = (
@@ -1043,6 +1045,7 @@ def run_outline_panel(body, state):
             "export const badge = (label, tone) => ({ kind: 'badge', label, tone });\n"
             "export const statusMark = (s) => ({ kind: 'statusMark', s });\n"
             "export const normStatus = (s) => s === 'error' ? 'blocked' : s === 'done' ? 'idle' : (s ?? null);\n"
+            "export const effectiveStatus = (raw, addr) => ((raw === 'idle' || raw === 'done' || raw == null) && (provider.session(addr)?.scheduled ?? 0) > 0 ? 'working' : (raw ?? null));\n"
             "export const sectionHeader = (o) => ({ kind: 'sectionHeader', ...o });\n"
             "export const treeRow = (o) => ({ kind: 'treeRow', id: o.id, depth: o.depth, label: o.label, dim: o.dim, after: (o.after || []).filter(Boolean).map((x) => x?._node ?? x), right: (o.right || []).filter(Boolean).map((x) => x?._node ?? x) });\n"
             "export const emptyState = (o) => ({ kind: 'emptyState', ...o });\n"
@@ -1175,6 +1178,35 @@ class ChildRowToolAndGoButton(unittest.TestCase):
         self.assertIn("hc-t_grand-go", r["unattachedRightIds"][1])
         src = MAIN.read_text(encoding="utf-8")
         self.assertIn("this.items(t, rows, x.runs, x.agents, x.kids, 0, p);", src)
+
+    def test_scheduled_session_and_child_promote_to_working_in_outline(self):
+        src = MAIN.read_text(encoding="utf-8")
+        obc_src = OBC.read_text(encoding="utf-8")
+        self.assertIn("effectiveStatus(", src)
+        self.assertIn("effectiveStatus(", obc_src)
+        state = {
+            "feed": {
+                "v": 2,
+                "terms": {
+                    "t_sched_kid": {"provider": "antigravity", "scheduled": 1},
+                },
+            },
+            "terminals": [
+                {"address": "t_sched_kid", "state": "live", "status": "idle"},
+            ],
+        }
+        r = run_outline_panel(
+            """
+            const active = panel.kidActive({ address: "t_sched_kid", status: "idle", state: "live" });
+            const inactive = panel.kidActive({ address: "t_plain_kid", status: "idle", state: "live" });
+            const row = panel.childRow(tc(), { address: "t_sched_kid", name: "cron-worker", status: "idle", state: "live" }, 1);
+            return { active, inactive, dim: row.dim };
+            """,
+            state,
+        )
+        self.assertEqual(r, {"active": True, "inactive": False, "dim": False})
+        s = run_outline_obc('return O.sessionOf("t_sched_kid")?.status;', state)
+        self.assertEqual(s, "working")
 
 
 if __name__ == "__main__":
