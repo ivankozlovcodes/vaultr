@@ -13,7 +13,8 @@ class Add(HotkeysCase):
         """+ then an unbound chord (letter) | one line added to the scope; the row shows the key; both keys run the command"""
         self.hk.add_key(RIGHT, "ctrl-alt-y")
         self.edited(added=[entry("ctrl-alt-y", RIGHT)])
-        self.assertEqual(section(self.app.read_keys(), LAYOUT_SCOPE)[4], ("ctrl-alt-y", RIGHT), "the new key goes right after the command's last key")
+        rows = section(self.app.read_keys(), LAYOUT_SCOPE)
+        self.assertEqual(rows[rows.index(("ctrl-shift-b", RIGHT)) + 1], ("ctrl-alt-y", RIGHT), "the new key goes right after the command's last key")
         self.assertEqual(self.own(RIGHT), ["ctrl-shift-b", "ctrl-alt-y"])
         self.assertEqual(self.footer(), "Saved: Ctrl + Alt + Y → Toggle right sidebar · Vaultr layout")
         self.hk.close()

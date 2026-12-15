@@ -17,7 +17,8 @@ class Capture(HotkeysCase):
         """+ then an unbound chord | one line added after the command's other keys; the row shows it; both keys run the command"""
         self.hk.add_key(RIGHT, "ctrl-alt-y")
         after = self.edited(added=[entry("ctrl-alt-y", RIGHT)])
-        self.assertEqual(section(after, LAYOUT_SCOPE)[4], ("ctrl-alt-y", RIGHT))
+        rows = section(after, LAYOUT_SCOPE)
+        self.assertEqual(rows[rows.index(("ctrl-shift-b", RIGHT)) + 1], ("ctrl-alt-y", RIGHT))
         self.assertEqual(self.own(RIGHT), ["ctrl-shift-b", "ctrl-alt-y"])
         self.assertEqual(self.footer(), "Saved: Ctrl + Alt + Y → Toggle right sidebar · Vaultr layout")
         self.hk.close()
