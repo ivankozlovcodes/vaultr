@@ -6,7 +6,9 @@ import json
 import os
 import shutil
 import subprocess
+import tempfile
 import unittest
+from pathlib import Path
 from node_stub import KIT_HELPERS_JS, run_module as run_node, local_imports
 
 ROOT = home_guard.ROOT
@@ -407,6 +409,7 @@ class StripDragWiring(unittest.TestCase):
                 "export const terminals = () => [];\n"
                 "export const shared = (k) => state.shared[k];\n"
                 "export const setShared = (k, v) => { state.sharedWrites.push([k, v]); state.shared[k] = v; };\n"
+                "export const closeOverlay = () => {};\n"
                 "export const window = () => ({ platform: 'linux', buttons: false });\n",
                 encoding="utf-8",
             )
@@ -685,6 +688,210 @@ class StripDragWiring(unittest.TestCase):
             got = json.loads(res.stdout)
         self.assertEqual(got["drag"], {"id": "drag-tab", "downLeft": 0, "clicks": 0})
         self.assertEqual(got["click"], {"id": "click-tab", "downLeft": 1, "clicks": 1})
+
+def run_strip_menu(body, stack_children=None, width=260):
+    node = shutil.which("node")
+    if not node:
+        raise unittest.SkipTest("node is not installed")
+    kit_dir = Path(ROOT, "kit")
+    mod_dir = Path(ROOT, "mods", "ob-strip")
+    rewrite = local_imports
+    children = stack_children or [
+        {"id": "ob-quotas", "content": {"mod": "ob-quotas"}},
+        {"id": "ob-files", "content": {"mod": "files"}},
+        {"id": "ob-props", "content": {"mod": "ob-props"}},
+    ]
+    layout_tree = {
+        "id": "root",
+        "children": [
+            {
+                "id": "ob-right",
+                "children": [
+                    {
+                        "id": "ob-rt",
+                        "children": [
+                            {"id": "ob-rt-stack", "type": "stack", "active": children[0]["id"], "children": children},
+                        ],
+                    },
+                    {"id": "ob-rb-stack", "type": "stack", "active": "ob-graph", "children": [{"id": "ob-graph", "content": {"mod": "ob-graph"}}]},
+                ],
+            },
+        ],
+    }
+    with tempfile.TemporaryDirectory(dir=home_guard.TMP, prefix="ob-strip-menu-") as tmp:
+        folder = Path(tmp)
+        for p in kit_dir.glob("*.js"):
+            txt = p.read_text(encoding="utf-8")
+            (folder / p.name).write_text(rewrite(txt) if p.name == "kit.js" else txt, encoding="utf-8")
+        for p in mod_dir.glob("*.js"):
+            if (kit_dir / p.name).exists():
+                continue
+            (folder / p.name).write_text(rewrite(p.read_text(encoding="utf-8")), encoding="utf-8")
+        (folder / "gpui-kit.js").write_text(
+            "export class View {}\n"
+            "export const elements = new Map();\n"
+            "function mk(tag) {\n"
+            "  const n = { _tag: tag, _id: null, _tooltip: undefined, hasTooltip: false, onRight: null, onClick: null, onHover: [] };\n"
+            "  const p = new Proxy(n, {\n"
+            "    get(t, k) {\n"
+            "      if (k in t) return t[k];\n"
+            "      if (k === 'id') return (v) => { t._id = v; elements.set(v, t); return p; };\n"
+            "      if (k === 'tooltip') return (v) => { t.hasTooltip = true; t._tooltip = v; return p; };\n"
+            "      if (k === 'when') return (cond, fn) => cond ? (fn(p) || p) : p;\n"
+            "      if (k === 'on_mouse_down') return (btn, fn) => { if (btn === 'right') t.onRight = fn; return p; };\n"
+            "      if (k === 'on_click') return (fn) => { t.onClick = fn; return p; };\n"
+            "      if (k === 'on_hover') return (fn) => { t.onHover.push(fn); return p; };\n"
+            "      return () => p;\n"
+            "    },\n"
+            "  });\n"
+            "  return p;\n"
+            "}\n"
+            "export const div = () => mk('div'), svg = () => mk('svg'), image = () => mk('img');\n"
+            "export { mk };\n",
+            encoding="utf-8",
+        )
+        (folder / "gpui-base.js").write_text(
+            "import { mk } from './gpui-kit.js';\n"
+            "export const h_flex = () => mk('h_flex'), v_flex = () => mk('v_flex');\n",
+            encoding="utf-8",
+        )
+        (folder / "herdr.js").write_text(
+            f"const TREE = {json.dumps(layout_tree)};\n"
+            "let nextOvl = 1;\n"
+            "export const overlays = [];\n"
+            "export const closedOverlays = [];\n"
+            "export const shared = () => undefined;\n"
+            "export const setShared = () => {};\n"
+            "export const theme = () => ({ raised: '#222', border: '#444', foreground: '#eee', muted: '#aaa', dim: '#777', selected: '#333', hover: '#2a2a2a', accent: '#8b7cf6', accent_foreground: '#fff', blocked: '#f0705f', working: '#e5c07b' });\n"
+            "export const layout = () => TREE;\n"
+            "export const props = () => ({ stack: 'ob-rt-stack', side: 'right', place: 'top' });\n"
+            "export const run = () => {};\n"
+            "export const nextCommand = () => new Promise(() => {});\n"
+            "export const settings = () => ({ zoom: 1 });\n"
+            "export const agents = () => [];\n"
+            "export const terminals = () => [];\n"
+            "export const panes = () => [];\n"
+            "export const spaces = () => [];\n"
+            "export const keys = () => [];\n"
+            "export const focused = () => null;\n"
+            "export const exec = async () => ({ code: 0, stdout: '' });\n"
+            "export const openOverlay = (spec) => { const id = `ovl-${nextOvl++}`; overlays.push({ id, spec }); return id; };\n"
+            "export const closeOverlay = (id) => { closedOverlays.push(id); };\n"
+            "export const readTextFile = async () => null;\n"
+            "export const home = () => '/srv/home';\n"
+            "export const appHome = () => '/app';\n"
+            "export const window = () => ({ platform: 'linux', buttons: false });\n",
+            encoding="utf-8",
+        )
+        code = (
+            f'import Strip from {(folder / "main.js").as_uri()!r};\n'
+            f'import {{ stripTab }} from {(folder / "kit.js").as_uri()!r};\n'
+            f'import {{ elements }} from {(folder / "gpui-kit.js").as_uri()!r};\n'
+            f'import {{ overlays, closedOverlays }} from {(folder / "herdr.js").as_uri()!r};\n'
+            "let notifies = 0;\n"
+            "const cx = { stop_propagation() {}, notify() { notifies += 1; }, spawn() {}, timer: { after() {} } };\n"
+            "const strip = new Strip();\n"
+            "strip.init({}, cx);\n"
+            f"strip.width = {int(width)};\n"
+            f"const out = (() => {{ {body} }})();\n"
+            "process.stdout.write(JSON.stringify(out));\n"
+        )
+        res = subprocess.run([node, "--input-type=module", "-e", code], capture_output=True, text=True, timeout=30)
+        if res.returncode != 0:
+            raise AssertionError(f"node failed:\n{res.stderr}")
+        return json.loads(res.stdout)
+
+
+class StripMenuTooltipSuppression(unittest.TestCase):
+    """Opening ob-menu from a strip tab or overflow button suppresses that trigger's tooltip until the next hover
+    transition, and closes any prior menu overlay so repeated invocations never stack."""
+
+    def test_strip_tab_omits_tooltip_when_title_is_empty(self):
+        got = run_strip_menu("""
+            elements.clear();
+            stripTab({ id: 'with-tip', icon: 'info', title: 'Properties' });
+            stripTab({ id: 'no-tip', icon: 'info', title: null });
+            return {
+              withTip: { has: elements.get('with-tip').hasTooltip, val: elements.get('with-tip')._tooltip },
+              noTip: { has: elements.get('no-tip').hasTooltip, val: elements.get('no-tip')._tooltip ?? null },
+            };
+        """)
+        self.assertEqual(got["withTip"], {"has": True, "val": "Properties"})
+        self.assertEqual(got["noTip"], {"has": False, "val": None})
+
+    def test_right_click_suppresses_only_clicked_tab_tooltip_and_restores_on_hover(self):
+        got = run_strip_menu("""
+            elements.clear();
+            strip.render();
+            const beforeTarget = elements.get('tab-ob-files').hasTooltip;
+            const beforeQuotas = elements.get('tab-ob-quotas').hasTooltip;
+
+            // Right-click Files tab -> suppresses its tooltip and opens ob-menu.
+            elements.get('tab-ob-files').onRight({}, cx);
+            const notifiesAfterRight = notifies;
+            elements.clear();
+            strip.render();
+            const duringTarget = elements.get('tab-ob-files').hasTooltip;
+            const duringQuotas = elements.get('tab-ob-quotas').hasTooltip;
+
+            // First hover transition (true or false) after Escape dismissal restores the tooltip.
+            for (const fn of elements.get('tab-ob-files').onHover) fn(true, cx);
+            elements.clear();
+            strip.render();
+            const afterHoverTrue = elements.get('tab-ob-files').hasTooltip;
+
+            // Repeat and verify hover(false) also restores it.
+            elements.get('tab-ob-files').onRight({}, cx);
+            elements.clear();
+            strip.render();
+            const duringSecond = elements.get('tab-ob-files').hasTooltip;
+            for (const fn of elements.get('tab-ob-files').onHover) fn(false, cx);
+            elements.clear();
+            strip.render();
+            const afterHoverFalse = elements.get('tab-ob-files').hasTooltip;
+
+            return {
+              beforeTarget, beforeQuotas, notifiesAfterRight,
+              duringTarget, duringQuotas, afterHoverTrue,
+              duringSecond, afterHoverFalse,
+              overlayCount: overlays.length,
+              closedOverlays,
+            };
+        """)
+        self.assertTrue(got["beforeTarget"])
+        self.assertTrue(got["beforeQuotas"])
+        self.assertGreaterEqual(got["notifiesAfterRight"], 1)
+        self.assertFalse(got["duringTarget"])
+        self.assertTrue(got["duringQuotas"])
+        self.assertTrue(got["afterHoverTrue"])
+        self.assertFalse(got["duringSecond"])
+        self.assertTrue(got["afterHoverFalse"])
+        self.assertEqual(got["overlayCount"], 2)
+        self.assertEqual(got["closedOverlays"], ["ovl-1"])
+
+    def test_overflow_click_suppresses_tooltip_restores_on_hover_and_dedupes_overlay(self):
+        got = run_strip_menu("""
+            elements.clear();
+            strip.render();
+            const before = elements.get('overflow')?.hasTooltip ?? null;
+            elements.get('overflow').onClick({}, cx);
+            elements.clear();
+            strip.render();
+            const during = elements.get('overflow')?.hasTooltip ?? null;
+            // Second click closes prior overlay before opening the replacement.
+            elements.get('overflow').onClick({}, cx);
+            for (const fn of elements.get('overflow').onHover) fn(false, cx);
+            elements.clear();
+            strip.render();
+            const after = elements.get('overflow')?.hasTooltip ?? null;
+            return { before, during, after, overlayCount: overlays.length, closedOverlays };
+        """, width=120)
+        self.assertTrue(got["before"])
+        self.assertFalse(got["during"])
+        self.assertTrue(got["after"])
+        self.assertEqual(got["overlayCount"], 2)
+        self.assertEqual(got["closedOverlays"], ["ovl-1"])
+
 
 if __name__ == "__main__":
     unittest.main()

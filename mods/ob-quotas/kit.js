@@ -546,7 +546,7 @@ export function stripTab(o) {
     .cursor_pointer().text_color(o.active ? t.foreground : t.dim)
     .when(Boolean(o.active), (e) => e.bg(t.selected))
     .when(!o.active, (e) => e.hover((s) => s.bg(t.hover).text_color(t.muted)))
-    .tooltip(o.title)
+    .when(Boolean(o.title), (e) => e.tooltip(o.title))
     .when(Boolean(o.onClick), (e) => e
       .on_mouse_down("left", stop)
       .on_click((ev, cx) => { cx.stop_propagation(); o.onClick(ev, cx); }))

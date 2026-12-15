@@ -9,7 +9,7 @@
 
 import { View, div } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { layout, props, run, nextCommand, settings, agents, terminals, shared, setShared, window as appWindow } from "herdr";
+import { layout, props, run, nextCommand, settings, agents, terminals, shared, setShared, closeOverlay, window as appWindow } from "herdr";
 import {
   S, NODE, icon, iconButton, stripTab, viewInfo, findNode, openMenu, subagentCounts, alpha, tc,
   agentAttention, attentionCounts, getDismissed, terminalsByAddress, chordLabel, bindingFor, lightsLeftPad,
@@ -42,6 +42,8 @@ export default class Strip extends View {
     this.hoverStrip = false;
     this.dragPublished = false;
     this.dragToken = 0;
+    this.suppressTipId = null;
+    this.menuOverlayId = null;
     cx.spawn(async (cx) => {
       for (;;) {
         const c = await nextCommand();
@@ -118,6 +120,15 @@ export default class Strip extends View {
     }
   }
 
+  openStripMenu(items, opts) {
+    if (this.menuOverlayId) {
+      try { closeOverlay(this.menuOverlayId); } catch {}
+      this.menuOverlayId = null;
+    }
+    this.menuOverlayId = openMenu(items, opts);
+    return this.menuOverlayId;
+  }
+
   // The group menu: switch to any view, move this view elsewhere, hide/show groups.
   menu(stack, child) {
     const root = layout();
@@ -147,13 +158,13 @@ export default class Strip extends View {
     else if (sibNode) items.push({ label: "Hide this group", icon: "minimize", command: `ob-strip.hide-group:${stack.id}` });
     const side = sideNode(stack.id);
     items.push({ label: side === NODE.left ? "Close left sidebar" : "Close right sidebar", icon: side === NODE.left ? "panel-left" : "panel-right", command: "layout.hide", args: { id: side } });
-    openMenu(items, { width: 240 });
+    this.openStripMenu(items, { width: 240 });
   }
 
   overflowMenu(stack, fit) {
     const kids = (stack.children ?? []).filter((c) => !c.hidden);
     const rest = kids.slice(fit === 9999 ? 0 : fit);
-    openMenu(rest.map((c) => ({ label: viewInfo(c).title, icon: viewInfo(c).icon, checked: c.id === (stack.active ?? kids[0]?.id), command: "layout.select", args: { stack: stack.id, child: c.id } })), { width: 200 });
+    this.openStripMenu(rest.map((c) => ({ label: viewInfo(c).title, icon: viewInfo(c).icon, checked: c.id === (stack.active ?? kids[0]?.id), command: "layout.select", args: { stack: stack.id, child: c.id } })), { width: 200 });
   }
 
   badge(id) {
@@ -270,16 +281,22 @@ export default class Strip extends View {
           const dropHere = Boolean(drag && drag.childId !== c.id && this.over === c.id);
           const crossDropHere = Boolean(dropHere && drag.fromStack !== stack.id);
           return stripTab({
-            id: `tab-${c.id}`, icon: tab.icon, title: tab.tip, active: tab.active,
+            id: `tab-${c.id}`, icon: tab.icon, title: this.suppressTipId === c.id ? null : tab.tip, active: tab.active,
             badge: b?.n, badgeColor: b?.color,
-            onRight: () => this.menu(stack, c),
+            onRight: (_e, cx) => {
+              if (this.suppressTipId !== c.id) { this.suppressTipId = c.id; cx?.notify?.(); }
+              this.menu(stack, c);
+            },
           })
             .when(dragging, (e) => e.opacity(0.45))
             .on_hover((h, cx) => {
+              let notify = false;
+              if (this.suppressTipId === c.id) { this.suppressTipId = null; notify = true; }
               if (!h) {
                 if (this.pressed === c.id && stack) this.publishDrag(stack.id, c.id);
-                if (this.over === c.id) { this.over = null; cx.notify(); }
+                if (this.over === c.id) { this.over = null; notify = true; }
               }
+              if (notify) cx.notify();
             })
             .on_mouse_down("middle", (_e, cx) => {
               cx.stop_propagation();
@@ -324,7 +341,16 @@ export default class Strip extends View {
               .when(!crossDropHere && pressedIdx >= 0 && pressedIdx < i, (l) => l.right(0))));
         }))
         .when(isCrossTarget && !this.over, (e) => e.child(div().id("strip-drop-end").w(2).h(20).rounded(1).flex_none().bg(t.accent)))
-        .when(kids.length > shown.length, (e) => e.child(iconButton({ id: "overflow", icon: "chevron-down", size: S.tab, tip: "More views", onClick: () => this.overflowMenu(stack, fit) })))
+        .when(kids.length > shown.length, (e) => e.child(iconButton({
+          id: "overflow", icon: "chevron-down", size: S.tab,
+          tip: this.suppressTipId === "overflow" ? null : "More views",
+          onClick: (_e, cx) => {
+            if (this.suppressTipId !== "overflow") { this.suppressTipId = "overflow"; cx?.notify?.(); }
+            this.overflowMenu(stack, fit);
+          },
+        }).on_hover((_h, cx) => {
+          if (this.suppressTipId === "overflow") { this.suppressTipId = null; cx.notify(); }
+        })))
         // Empty strip: drags the window (top strips are window_drag blocks); right-click: group menu.
         .child(h_flex().id("strip-fill").flex_1().min_w(0).h_full().items_center().px(4)
           .when(Boolean(stack), (e) => e.on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); this.menu(stack, null); }))
