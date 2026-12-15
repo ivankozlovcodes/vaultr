@@ -52,3 +52,14 @@ export function parentMap(terminals) {
   }
   return out;
 }
+
+// Live non-agent child terminal (e.g. `hc run --bg` shell/command job): reports no OSC 7501 status
+// while running and exits when finished, so it counts as active while live with a parent and no explicit status.
+export function isRunningChildTerminal(t, effStatus = null) {
+  if (!t || t.state !== "live") return false;
+  if (effStatus != null) return false;
+  const raw = typeof t.status === "string" ? t.status : t.status?.state ?? null;
+  if (raw != null) return false;
+  if (t.program?.agent) return false;
+  return Boolean(parentAddr(t));
+}

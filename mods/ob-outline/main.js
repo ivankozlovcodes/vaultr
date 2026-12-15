@@ -34,7 +34,7 @@ import {
 } from "./obc.js";
 import { Viewer } from "./viewer.js";
 import { rowClick } from "./rows.js";
-import { listedTerminals, parentAddr, parentMap } from "./terminals.js";
+import { listedTerminals, parentAddr, parentMap, isRunningChildTerminal } from "./terminals.js";
 import { paneAgents, onMachine, liveCount, sessionGroups, keepLiveAncestors, nestItems } from "./tree.js";
 import { resolveKey, transcriptPlan, attachPlan, attachStep, ATTACH_WAIT, detachItem } from "./actions.js";
 
@@ -366,8 +366,9 @@ class Panel {
   // ---------------------------------------------------------------- model
   kidActive(k) {
     const raw = typeof k?.status === "string" ? k.status : k?.status?.state ?? null;
-    const s = normStatus(k?.address ? effectiveStatus(raw, k.address) : raw);
-    return s === "working" || s === "blocked";
+    const eff = k?.address ? effectiveStatus(raw, k.address) : raw;
+    const s = normStatus(eff);
+    return s === "working" || s === "blocked" || isRunningChildTerminal(k, eff);
   }
 
   // Items of one parent (or of "no parent" on a machine): runs, sub-agents, hc children.
@@ -526,7 +527,8 @@ class Panel {
 
   childRow(t, k, depth, rootAddr = null) {
     const rawSt = typeof k.status === "string" ? k.status : k.status?.state ?? null;
-    const st = normStatus(k.address ? effectiveStatus(rawSt, k.address) : rawSt);
+    const effSt = k.address ? effectiveStatus(rawSt, k.address) : rawSt;
+    const st = normStatus(effSt) ?? (isRunningChildTerminal(k, effSt) ? "working" : null);
     const name = this.childTitle(k);
     const slug = cleanTitle(k.name);
     const showSlug = Boolean(slug && slug !== name);

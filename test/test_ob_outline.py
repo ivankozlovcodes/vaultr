@@ -1480,6 +1480,119 @@ class OutlineRenderBudget(unittest.TestCase):
             self.assertLessEqual(c["spaces"], 2, f"{label}: {c}")
             self.assertLessEqual(c["machines"], 2, f"{label}: {c}")
 
+    def test_live_non_agent_child_terminal_shows_in_live_only_outline_while_parentless_shell_stays_hidden(self):
+        sh_prog = {"key": "shell", "name": "sh", "agent": False, "shell": True}
+        fish_prog = {"key": "shell", "name": "fish", "agent": False, "shell": True}
+        ag_prog = {"key": "agent", "name": "agent", "agent": True, "shell": False}
+        state = {
+            "machines": [{"name": None}, {"name": "box-a"}],
+            "spaces": [
+                {"id": "sp-1", "name": "notes", "machine": None, "active": True, "tabs": [{"id": "tb-1", "name": "main", "named": True, "active": True}]},
+                {"id": "sp-2", "name": "ops", "machine": None, "active": False, "tabs": [{"id": "tb-2", "name": "runner", "named": True, "active": True}]},
+            ],
+            "panes": [
+                {"pane": "p-1", "terminal": "t4w", "tab": "tb-1", "title": "notes", "cwd": "/srv/work", "status": "idle", "program": ag_prog, "focused": True},
+                {"pane": "p-2", "terminal": "t53", "tab": "tb-2", "title": "ops", "cwd": "/srv/work", "status": "idle", "program": ag_prog, "focused": False},
+            ],
+            "agents": [
+                {"address": "t4w", "pane": "p-1", "space": "sp-1", "space_name": "notes", "tab": "tb-1", "tab_name": "main", "status": "idle", "program": ag_prog},
+                {"address": "t53", "pane": "p-2", "space": "sp-2", "space_name": "ops", "tab": "tb-2", "tab_name": "runner", "status": "idle", "program": ag_prog},
+            ],
+            "terminals": [
+                {"address": "t4w", "parent": None, "state": "live", "status": "idle", "program": ag_prog},
+                {"address": "t53", "parent": None, "state": "live", "status": "idle", "program": ag_prog},
+                {"address": "t5b", "parent": "t53", "name": "longjob-agent", "state": "live", "status": "idle", "program": ag_prog},
+                {"address": "box-a/t1m4", "parent": "t4w", "name": None, "state": "live", "status": None, "program": sh_prog},
+                {"address": "box-a/t1mx", "parent": "t5b", "name": None, "state": "live", "status": None, "program": sh_prog},
+                {"address": "box-a/t21", "parent": None, "name": "btop-panel", "state": "live", "status": None, "program": fish_prog},
+                {"address": "box-a/t99", "parent": "t4w", "name": "finished-sh", "state": "exited", "status": None, "program": sh_prog},
+            ],
+            "focused": {"space": "sp-1", "tab": "tb-1", "pane": "p-1", "terminal": "t4w"},
+            "shared": {"ob.subagents": {"v": 2, "at": 10000, "providers": {}, "machines": {"local": {"ok": True, "at": 10000}, "box-a": {"ok": True, "at": 10000}}, "terms": {}, "runs": [], "subagents": []}},
+        }
+        r = run_outline_real_kit(
+            """
+            Date.now = () => 10000;
+            const tShell = STATE.terminals.find((x) => x.address === "box-a/t1m4");
+            const tKept = STATE.terminals.find((x) => x.address === "box-a/t21");
+            const tExited = STATE.terminals.find((x) => x.address === "box-a/t99");
+            const active = {
+              shellChild: panel.kidActive(tShell),
+              keptShell: panel.kidActive(tKept),
+              exitedChild: panel.kidActive(tExited),
+            };
+            panel.scope = "all";
+            panel.liveOnly = true;
+            panel.render(cx);
+            const allLiveKeys = [...panel.index.keys()];
+            const allSnap = panel.snapshot();
+
+            panel.scope = "tab";
+            panel.liveOnly = true;
+            panel.render(cx);
+            const tabLiveKeys = [...panel.index.keys()];
+            return { active, allLiveKeys, tabLiveKeys, snapKids: allSnap.children.map((c) => c.address) };
+            """,
+            state,
+        )
+        self.assertEqual(r["active"], {"shellChild": True, "keptShell": False, "exitedChild": False})
+        self.assertIn("m:box-a", r["allLiveKeys"])
+        self.assertIn("p:box-a:t4w", r["allLiveKeys"])
+        self.assertIn("h:box-a/t1m4", r["allLiveKeys"])
+        self.assertIn("h:box-a/t1mx", r["allLiveKeys"])
+        self.assertIn("h:t5b", r["allLiveKeys"])
+        self.assertNotIn("h:box-a/t21", r["allLiveKeys"])
+        self.assertNotIn("h:box-a/t99", r["allLiveKeys"])
+        self.assertIn("h:box-a/t1m4", r["tabLiveKeys"])
+        self.assertIn("box-a/t1m4", r["snapKids"])
+        self.assertNotIn("box-a/t21", r["snapKids"])
+
+    def test_running_non_agent_child_row_is_not_dimmed(self):
+        sh_prog = {"key": "shell", "name": "sh", "agent": False, "shell": True}
+        fish_prog = {"key": "shell", "name": "fish", "agent": False, "shell": True}
+        child = {"address": "box-a/t1m4", "parent": "t4w", "name": None, "state": "live", "status": None, "program": sh_prog}
+        kept = {"address": "box-a/t21", "parent": None, "name": "btop-panel", "state": "live", "status": None, "program": fish_prog}
+        r = run_outline_panel(
+            f"""
+            const rChild = panel.childRow(tc(), {json.dumps(child)}, 1);
+            const rKept = panel.childRow(tc(), {json.dumps(kept)}, 1);
+            return {{ childDim: rChild.dim, keptDim: rKept.dim }};
+            """,
+            {"terminals": [child, kept]},
+        )
+        self.assertEqual(r, {"childDim": False, "keptDim": True})
+
+    def test_is_running_child_terminal_rules(self):
+        terms_uri = Path(ROOT, "mods", "ob-outline", "terminals.js").as_uri()
+        src = (
+            f'import {{ isRunningChildTerminal }} from "{terms_uri}";\n'
+            'const sh = { key: "shell", name: "sh", agent: false, shell: true };\n'
+            'const cmd = { key: "other", name: "runner", agent: false, shell: false };\n'
+            'const ag = { key: "agent", name: "agent", agent: true, shell: false };\n'
+            'console.log(JSON.stringify({\n'
+            '  shChild: isRunningChildTerminal({ address: "box/t1", parent: "t0", state: "live", status: null, program: sh }),\n'
+            '  cmdChild: isRunningChildTerminal({ address: "box/t2", parent: "t0", state: "live", status: null, program: cmd }),\n'
+            '  labelChild: isRunningChildTerminal({ address: "box/t3", parent: null, labels: { forked_from: "t0" }, state: "live", status: null, program: sh }),\n'
+            '  parentless: isRunningChildTerminal({ address: "box/t4", parent: null, state: "live", status: null, program: sh }),\n'
+            '  agentNull: isRunningChildTerminal({ address: "box/t5", parent: "t0", state: "live", status: null, program: ag }),\n'
+            '  explicitDone: isRunningChildTerminal({ address: "box/t6", parent: "t0", state: "live", status: "done", program: sh }),\n'
+            '  effIdle: isRunningChildTerminal({ address: "box/t7", parent: "t0", state: "live", status: null, program: sh }, "idle"),\n'
+            '  exited: isRunningChildTerminal({ address: "box/t8", parent: "t0", state: "exited", status: null, program: sh }),\n'
+            '}));\n'
+        )
+        out = subprocess.run([NODE, "--input-type=module", "-e", src], capture_output=True, text=True, timeout=30)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertEqual(json.loads(out.stdout), {
+            "shChild": True,
+            "cmdChild": True,
+            "labelChild": True,
+            "parentless": False,
+            "agentNull": False,
+            "explicitDone": False,
+            "effIdle": False,
+            "exited": False,
+        })
+
 
 if __name__ == "__main__":
     unittest.main()
