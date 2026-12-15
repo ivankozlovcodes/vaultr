@@ -58,5 +58,71 @@ class Consumers(unittest.TestCase):
         self.assertEqual(run_node("return [F.feedPaused(1000, 1000 + 120000), F.feedPaused(1000, 1000 + 120001), F.feedPaused(undefined, 5), F.feedPaused(0, 5)];"),
                          [False, True, False, False])
 
+    def test_feed_fresh_for_checks_payload_age_and_machine_state(self):
+        got = run_node("""
+            const now = 10_000_000;
+            const freshAt = now - 5_000;
+            const oldAt = now - F.FEED_STALE_MS - 1;
+            const freshFeed = {
+                at: freshAt,
+                machines: {
+                    local: { ok: true, at: freshAt },
+                    boxOk: { ok: true, at: freshAt },
+                    boxStale: { ok: true, stale: true, at: freshAt },
+                    boxFail: { ok: false, at: freshAt },
+                    boxOld: { ok: true, at: oldAt },
+                },
+            };
+            const pausedFeed = {
+                at: oldAt,
+                machines: {
+                    local: { ok: true, at: freshAt },
+                    boxOk: { ok: true, at: freshAt },
+                },
+            };
+            return {
+                nullFeed: F.feedFreshFor(null, "t1", now),
+                undefFeed: F.feedFreshFor(undefined, "t1", now),
+                strFeed: F.feedFreshFor("bad", "t1", now),
+                syntheticBare: F.feedFreshFor({ v: 2, terms: {} }, "t1", now),
+                syntheticRemote: F.feedFreshFor({ v: 2, terms: {} }, "box/t1", now),
+                freshLocal: F.feedFreshFor(freshFeed, "t1", now),
+                freshLocalWord: F.feedFreshFor(freshFeed, "local", now),
+                freshEmptyAddr: F.feedFreshFor(freshFeed, "", now),
+                freshNullAddr: F.feedFreshFor(freshFeed, null, now),
+                freshRemote: F.feedFreshFor(freshFeed, "boxOk/t1", now),
+                unknownRemote: F.feedFreshFor(freshFeed, "other/t1", now),
+                staleRemote: F.feedFreshFor(freshFeed, "boxStale/t1", now),
+                failedRemote: F.feedFreshFor(freshFeed, "boxFail/t1", now),
+                pausedRemote: F.feedFreshFor(freshFeed, "boxOld/t1", now),
+                pausedGlobalLocal: F.feedFreshFor(pausedFeed, "t1", now),
+                pausedGlobalRemote: F.feedFreshFor(pausedFeed, "boxOk/t1", now),
+                staleLocal: F.feedFreshFor({ at: freshAt, machines: { local: { ok: true, stale: true, at: freshAt } } }, "t1", now),
+                failedLocal: F.feedFreshFor({ at: freshAt, machines: { local: { ok: false, at: freshAt } } }, "t1", now),
+                pausedLocal: F.feedFreshFor({ at: freshAt, machines: { local: { ok: true, at: oldAt } } }, "t1", now),
+            };
+        """)
+        self.assertEqual(got, {
+            "nullFeed": False,
+            "undefFeed": False,
+            "strFeed": False,
+            "syntheticBare": True,
+            "syntheticRemote": True,
+            "freshLocal": True,
+            "freshLocalWord": True,
+            "freshEmptyAddr": True,
+            "freshNullAddr": True,
+            "freshRemote": True,
+            "unknownRemote": True,
+            "staleRemote": False,
+            "failedRemote": False,
+            "pausedRemote": False,
+            "pausedGlobalLocal": False,
+            "pausedGlobalRemote": False,
+            "staleLocal": False,
+            "failedLocal": False,
+            "pausedLocal": False,
+        })
+
 if __name__ == "__main__":
     unittest.main()

@@ -19,12 +19,13 @@
 import { View, div } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import { machines, setShared, agents, nextCommand, settings, props, run, panes } from "herdr";
-import { S, tc, icon, statusMark, liveRecords, machineOf, addrOn, openView, machineLabel, ago, feed, provider, publishDue, tickerChips, withRenderSnapshot } from "./kit.js";
+import { S, tc, icon, statusMark, liveRecords, machineOf, addrOn, openView, machineLabel, ago, feed, feedFreshFor, provider, publishDue, tickerChips, withRenderSnapshot } from "./kit.js";
 import { mainAgentAt } from "./ticker_at.js";
 
 const FAST = 2000;      // a machine with live runs or live records
 const SLOW = 15000;     // otherwise
 const RETRY = 60000;    // after a failed scan
+const SCAN_STUCK_MS = 60000; // 3x the 20s provider.scan timeout: supersede hung scans
 const MIN_PUBLISH = 1000; // never write shared.json more than once a second
 const KEEP_DETAIL = 6;  // finished runs that keep their tools/output lines in the payload
 const OPT = { maxAgeH: 48, limit: 40 };
@@ -75,7 +76,8 @@ export default class Feed extends View {
     // "draw" is the status-row segment alone, reading the published payload; "both" (the default) does each.
     this.role = props()?.role ?? "both";
     this.res = {};      // mkey -> { ok, at, error, ms, data, stale }
-    this.busy = new Set();
+    this.busy = new Map(); // mkey -> { gen, at }
+    this.scanGen = 0;
     this.last = "";
     this.sig = "";
     this.pubAt = 0;
@@ -88,7 +90,9 @@ export default class Feed extends View {
     this.w = 0;
     if (this.role === "draw") return;
     this.tick(cx, true);
-    cx.timer.every(1000, (cx) => this.tick(cx, false));
+    cx.timer.every(1000, (cx) => {
+      try { this.tick(cx, false); } catch (e) { console.log(`ob-feed: tick failed: ${e}`); }
+    });
     cx.spawn(async (cx) => {
       for (;;) {
         const c = await nextCommand();
@@ -101,13 +105,13 @@ export default class Feed extends View {
   command(c, cx) {
     if (c === "refresh") {
       provider.dropCache();
-      this.tick(cx, true);
-    } else if (c.startsWith("refresh:")) { const m = c.slice(8); this.scan(m === "local" || m === "" ? null : m, cx); }
+      this.tick(cx, true, true);
+    } else if (c.startsWith("refresh:")) { const m = c.slice(8); this.scan(m === "local" || m === "" ? null : m, cx, true); }
     else if (c.startsWith("fixture:")) {
       const dir = c.slice(8).trim();
       this.fixture = dir || null;
       console.log(`ob-feed: fixture root ${this.fixture ?? "off"}`);
-      this.scan(null, cx);
+      this.scan(null, cx, true);
     }
   }
 
@@ -126,7 +130,7 @@ export default class Feed extends View {
     return now - r.at > (live ? FAST : SLOW);
   }
 
-  tick(cx, all) {
+  tick(cx, all, force = false) {
     // Agent status changes (a turn ended, a sub-agent started) are a reason to look now.
     const sig = agents().map((a) => `${a.address}:${a.status}`).join(",") + "|" + [...liveRecords().entries()].map(([a, r]) => a + Object.keys(r).join("+")).join(",");
     const kick = sig !== this.sig;
@@ -144,19 +148,25 @@ export default class Feed extends View {
         if (!r || !r.stale) { this.res[k] = { ...(r ?? { at: now, ms: 0, data: null }), ok: false, stale: true, error: "Machine unavailable" }; changed = true; }
         continue;
       }
-      if (all || kick || this.due(m.name, now)) this.scan(m.name, cx);
+      if (all || kick || this.due(m.name, now)) this.scan(m.name, cx, force);
     }
     if (this.ready && (changed || this.pending || publishDue({ same: true, now, beatAt: this.beatAt }))) this.publish(cx);
   }
 
-  scan(m, cx) {
+  scan(m, cx, force = false) {
     const k = mkey(m);
-    if (this.busy.has(k)) return;
-    this.busy.add(k);
+    const cur = this.busy.get(k);
+    if (cur) {
+      if (!force && Date.now() - cur.at < SCAN_STUCK_MS) return;
+      if (!force) console.log(`ob-feed: scan for ${k} stuck >${SCAN_STUCK_MS}ms, retrying`);
+    }
+    const gen = ++this.scanGen;
+    this.busy.set(k, { gen, at: Date.now() });
     const opts = m === null && this.fixture ? { ...OPT, extraRoots: [this.fixture] } : OPT;
     cx.spawn(async (cx) => {
       try {
         const r = await provider.scan(m, opts);
+        if (this.busy.get(k)?.gen !== gen) return;
         if (!r.ok && r.reason === "missing") {
           this.scriptError = r.error ?? "scanner is missing";
           cx.notify();
@@ -175,9 +185,10 @@ export default class Feed extends View {
         }
         try { this.publish(cx); } catch (e) { console.log(`ob-feed: publish failed: ${e}`); }
       } catch (e) {
+        if (this.busy.get(k)?.gen !== gen) return;
         this.res[k] = { ok: false, at: Date.now(), ms: 0, error: str(String(e?.message ?? e), 200), data: this.res[k]?.data ?? null, hasLive: false, stale: false };
       } finally {
-        this.busy.delete(k);
+        if (this.busy.get(k)?.gen === gen) this.busy.delete(k);
         cx.notify();
       }
     });
@@ -198,10 +209,11 @@ export default class Feed extends View {
       ms[k] = { ok: r.ok, at: r.at, ms: r.ms, error: r.error ?? null, ...(r.stale ? { stale: true } : {}) };
       const d = r.data;
       if (!d) continue;
+      const fresh = !r.stale && Boolean(r.ok);
       for (const x of arr(d.runs)) {
         if (!x || typeof x !== "object" || typeof x.id !== "string") continue;
-        // A stale machine's runs can't be live as far as we know.
-        const live = Boolean(x.live) && !r.stale;
+        // A stale or failing machine's runs can't be live as far as we know.
+        const live = Boolean(x.live) && fresh;
         runs.push({
           key: `${k}:${x.id}`, provider: str(x.provider, 20), machine: m, id: x.id, short: x.id.slice(0, 8), mode: str(x.mode, 20), state: live || !x.live ? str(x.state, 20) ?? "unknown" : "unknown", live,
           startedAt: num(x.startedAt), endedAt: num(x.endedAt), lastUpdate: num(x.lastUpdate), cwd: str(x.cwd, 600),
@@ -223,7 +235,7 @@ export default class Feed extends View {
         const turns = arr(info.turns).slice(-12)
           .map((t) => (t && typeof t === "object" ? { step: num(t.step), text: str(t.text, 160) ?? "", full: str(t.full ?? t.text, 1600) ?? "", ts: str(t.ts, 40) ?? num(t.ts) } : null))
           .filter((t) => t && t.text);
-        const scheduled = Math.max(0, Math.floor(num(info.scheduled) ?? 0));
+        const scheduled = fresh ? Math.max(0, Math.floor(num(info.scheduled) ?? 0)) : 0;
         terms[addr] = { provider: prov, pid: num(info.pid), cwd: str(info.cwd, 600), session: str(info.session, 600), sessionGuess: Boolean(info.guess), name: str(info.name, 120), model: str(info.model, 80), transcript: str(info.transcript, 600), updatedAt: num(info.updatedAt), turns,
           ...(scheduled > 0 ? { scheduled } : {}),
           lastTool: info.lastTool && typeof info.lastTool === "object" ? { tool: str(info.lastTool.tool, 40), args: str(info.lastTool.args, 40) } : null };
@@ -232,7 +244,7 @@ export default class Feed extends View {
           subagents.push({ key: `${k}:${a.id}`, provider: str(a.provider, 20) ?? prov, machine: m, parent: addr, id: a.id, type: str(a.type, 60), desc: str(a.desc, 160), model: str(a.model, 60),
             updatedAt: num(a.updatedAt), lastTool: a.lastTool && typeof a.lastTool === "object" ? { tool: str(a.lastTool.tool, 40), args: str(a.lastTool.args, 120) } : null,
             outTokens: num(a.outTokens), toolCount: num(a.toolCount), turns: num(a.turns),
-            live: Boolean(a.live) && !r.stale, ended: Boolean(a.ended), transcript: str(a.transcript, 600) });
+            live: Boolean(a.live) && fresh, ended: Boolean(a.ended), transcript: str(a.transcript, 600) });
         }
       }
     }
@@ -269,18 +281,20 @@ export default class Feed extends View {
       const f = feed();
       const working = new Map(agents().filter((a) => a.status === "working").map((a) => [a.address, a]));
       const items = [];
-      for (const sub of provider.subagents({ machine: null })) {
-        if (!sub.live) continue;
-        const p = provider.of(sub);
-        items.push({
-          key: sub.key,
-          title: sub.title || p?.noun || "Agent",
-          live: true,
-          at: sub.at ?? 0,
-          turns: sub.turns,
-          tool: sub.lastTool ?? null,
-          target: { kind: "outline", key: sub.key },
-        });
+      if (feedFreshFor(f, "local", Date.now())) {
+        for (const sub of provider.subagents({ machine: null })) {
+          if (!sub.live) continue;
+          const p = provider.of(sub);
+          items.push({
+            key: sub.key,
+            title: sub.title || p?.noun || "Agent",
+            live: true,
+            at: sub.at ?? 0,
+            turns: sub.turns,
+            tool: sub.lastTool ?? null,
+            target: { kind: "outline", key: sub.key },
+          });
+        }
       }
       for (const s of provider.sessions()) {
         if (s.machine || !working.has(s.address)) continue;

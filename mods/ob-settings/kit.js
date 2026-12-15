@@ -24,7 +24,8 @@ export { paneLabel, shortFolder, paneSecondary, cleanTitle, tellingTitle, tabDis
 export { fuzzy, matchQuery } from "./fuzzy.js";
 
 // Pure feed-age rule (kit/feed_age.js): when the sub-agent feed counts as paused, and the scanner's heartbeat.
-export { feedLine, publishDue, FEED_BEAT_MS, FEED_STALE_MS } from "./feed_age.js";
+import { feedFreshFor } from "./feed_age.js";
+export { feedLine, feedFreshFor, publishDue, FEED_BEAT_MS, FEED_STALE_MS } from "./feed_age.js";
 
 // Pure ticker of running agents for the status row (kit/ticker.js).
 export { tickerChips, tickerAction, TICKER_MAX } from "./ticker.js";
@@ -171,6 +172,7 @@ export function withRenderSnapshot(fn) {
   const psByTabCache = new WeakMap();
 
   const frame = {
+    now: Date.now(),
     feed() {
       if (!feedLoaded) {
         feedLoaded = true;
@@ -411,13 +413,19 @@ export function effectiveStatus(raw, addr, tmap = null) {
   const cacheKey = canMemo ? `${addr}\u0000${raw ?? ""}` : null;
   if (canMemo && _frame.eff.has(cacheKey)) return _frame.eff.get(cacheKey);
   const term = map.get(addr) ?? null;
-  const subs = provider.subagents({ parent: addr });
+  const f = _frame ? _frame.feed() : feed();
+  const now = _frame ? _frame.now : Date.now();
+  const fresh = feedFreshFor(f, addr, now);
+  const rawSubs = provider.subagents({ parent: addr });
+  const subs = !fresh && rawSubs.length
+    ? rawSubs.map((s) => (s.live ? { ...s, live: false } : s))
+    : rawSubs;
   const desc = liveDescendants(addr, map);
   const kids = desc ? desc.map((k) => {
-    const ks = provider.session(k.address)?.scheduled ?? 0;
+    const ks = feedFreshFor(f, k.address, now) ? (provider.session(k.address)?.scheduled ?? 0) : 0;
     return ks > 0 ? { ...k, scheduled: ks } : k;
   }) : null;
-  const scheduled = provider.session(addr)?.scheduled ?? 0;
+  const scheduled = fresh ? (provider.session(addr)?.scheduled ?? 0) : 0;
   const out = effectiveTermStatus(raw ?? null, term, subs, normStatus, kids, scheduled);
   if (canMemo) _frame.eff.set(cacheKey, out);
   return out;

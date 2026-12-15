@@ -764,6 +764,135 @@ class WorkingSubagentRecordRollup(unittest.TestCase):
         self.assertEqual(got["snapCounts"]["sharedSubagents"], 1)
         self.assertEqual(got["snapCounts"]["terminals"], 1)
 
+    def test_effective_status_ignores_paused_or_stale_feed_while_keeping_live_herdr_signals(self):
+        now = 1_800_000_000_000
+        old = now - 5 * 3600 * 1000
+        # 1. Globally paused feed (5h old): stale scheduled & live subagents must not raise idle/done terminals,
+        # while live Herdr term.records, ended suppression, and live child terminal statuses remain active.
+        paused_state = {
+            "terminals": [
+                {"address": "t_sched_idle", "state": "live", "status": "idle"},
+                {"address": "t_sched_done", "state": "live", "status": "done"},
+                {"address": "t_sub", "state": "live", "status": "idle"},
+                {"address": "t_parent_sched_kid", "state": "live", "status": "idle"},
+                {"address": "t_kid_sched", "parent": "t_parent_sched_kid", "state": "live", "status": "idle"},
+                {"address": "t_parent_live_kid", "state": "live", "status": "idle"},
+                {"address": "t_kid_work", "parent": "t_parent_live_kid", "state": "live", "status": "working"},
+                {"address": "t_rec_live", "state": "live", "status": "idle", "records": {"r1": {"state": "working"}}},
+                {"address": "t_rec_ended", "state": "live", "status": "done", "records": {"r_end": {"state": "working"}}},
+            ],
+            "shared": {
+                "ob.subagents": {
+                    "v": 2,
+                    "at": old,
+                    "machines": {"local": {"ok": True, "at": old}},
+                    "providers": {"alpha": {"id": "alpha", "name": "Alpha", "noun": "worker", "caps": ["title", "subagents"]}},
+                    "terms": {
+                        "t_sched_idle": {"provider": "alpha", "scheduled": 1},
+                        "t_sched_done": {"provider": "alpha", "scheduled": 1},
+                        "t_kid_sched": {"provider": "alpha", "scheduled": 1},
+                    },
+                    "subagents": [
+                        {"key": "local:s1", "machine": None, "parent": "t_sub", "provider": "alpha", "id": "s1", "live": True, "ended": False},
+                        {"key": "local:r_end", "machine": None, "parent": "t_rec_ended", "provider": "alpha", "id": "r_end", "live": False, "ended": True},
+                    ],
+                    "runs": [],
+                },
+            },
+        }
+        got_paused = run_kit(f"""
+            Date.now = () => {now};
+            return K.withRenderSnapshot(() => {{
+                const tmap = K.terminalsByAddress();
+                return {{
+                    schedIdle: K.effectiveStatus("idle", "t_sched_idle", tmap),
+                    schedDone: K.effectiveStatus("done", "t_sched_done", tmap),
+                    subIdle: K.effectiveStatus("idle", "t_sub", tmap),
+                    parentSchedKid: K.effectiveStatus("idle", "t_parent_sched_kid", tmap),
+                    parentLiveKid: K.effectiveStatus("idle", "t_parent_live_kid", tmap),
+                    recLive: K.effectiveStatus("idle", "t_rec_live", tmap),
+                    recEnded: K.effectiveStatus("done", "t_rec_ended", tmap),
+                }};
+            }});
+        """, paused_state)
+        self.assertEqual(got_paused, {
+            "schedIdle": "idle",
+            "schedDone": "done",
+            "subIdle": "idle",
+            "parentSchedKid": "idle",
+            "parentLiveKid": "working",
+            "recLive": "working",
+            "recEnded": "done",
+        })
+
+        # 2. Globally fresh feed with mixed per-machine health: stale/failed/paused machines are ignored,
+        # while fresh local and fresh remote machines still promote scheduled/subagent status to working.
+        mixed_state = {
+            "terminals": [
+                {"address": "t_local", "state": "live", "status": "idle"},
+                {"address": "boxOk/t1", "state": "live", "status": "idle"},
+                {"address": "boxFail/t1", "state": "live", "status": "idle"},
+                {"address": "boxStale/t1", "state": "live", "status": "idle"},
+                {"address": "boxOld/t1", "state": "live", "status": "idle"},
+                {"address": "t_p_bad_kid", "state": "live", "status": "idle"},
+                {"address": "boxFail/t_kid", "parent": "t_p_bad_kid", "state": "live", "status": "idle"},
+                {"address": "t_p_ok_kid", "state": "live", "status": "idle"},
+                {"address": "boxOk/t_kid", "parent": "t_p_ok_kid", "state": "live", "status": "idle"},
+            ],
+            "shared": {
+                "ob.subagents": {
+                    "v": 2,
+                    "at": now - 5_000,
+                    "machines": {
+                        "local": {"ok": True, "at": now - 5_000},
+                        "boxOk": {"ok": True, "at": now - 5_000},
+                        "boxFail": {"ok": False, "at": now - 5_000},
+                        "boxStale": {"ok": True, "stale": True, "at": now - 5_000},
+                        "boxOld": {"ok": True, "at": old},
+                    },
+                    "providers": {"alpha": {"id": "alpha", "name": "Alpha", "noun": "worker", "caps": ["title", "subagents"]}},
+                    "terms": {
+                        "t_local": {"provider": "alpha", "scheduled": 1},
+                        "boxOk/t1": {"provider": "alpha", "scheduled": 1},
+                        "boxFail/t1": {"provider": "alpha", "scheduled": 1},
+                        "boxStale/t1": {"provider": "alpha", "scheduled": 1},
+                        "boxOld/t1": {"provider": "alpha", "scheduled": 1},
+                        "boxFail/t_kid": {"provider": "alpha", "scheduled": 1},
+                        "boxOk/t_kid": {"provider": "alpha", "scheduled": 1},
+                    },
+                    "subagents": [
+                        {"key": "boxFail:s1", "machine": "boxFail", "parent": "boxFail/t1", "provider": "alpha", "id": "s1", "live": True, "ended": False},
+                        {"key": "boxStale:s2", "machine": "boxStale", "parent": "boxStale/t1", "provider": "alpha", "id": "s2", "live": True, "ended": False},
+                    ],
+                    "runs": [],
+                },
+            },
+        }
+        got_mixed = run_kit(f"""
+            Date.now = () => {now};
+            return K.withRenderSnapshot(() => {{
+                const tmap = K.terminalsByAddress();
+                return {{
+                    localFresh: K.effectiveStatus("idle", "t_local", tmap),
+                    remoteFresh: K.effectiveStatus("idle", "boxOk/t1", tmap),
+                    remoteFail: K.effectiveStatus("idle", "boxFail/t1", tmap),
+                    remoteStale: K.effectiveStatus("idle", "boxStale/t1", tmap),
+                    remoteOld: K.effectiveStatus("idle", "boxOld/t1", tmap),
+                    parentBadKid: K.effectiveStatus("idle", "t_p_bad_kid", tmap),
+                    parentOkKid: K.effectiveStatus("idle", "t_p_ok_kid", tmap),
+                }};
+            }});
+        """, mixed_state)
+        self.assertEqual(got_mixed, {
+            "localFresh": "working",
+            "remoteFresh": "working",
+            "remoteFail": "idle",
+            "remoteStale": "idle",
+            "remoteOld": "idle",
+            "parentBadKid": "idle",
+            "parentOkKid": "working",
+        })
+
 
 if __name__ == "__main__":
     unittest.main()

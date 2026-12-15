@@ -1316,7 +1316,7 @@ class OutlineRenderBudget(unittest.TestCase):
     def _multi_machine_state(self):
         machines = [
             {"name": None, "layout": "ready"},
-            {"name": "box-a", "layout": "unavailable"},
+            {"name": "box-a", "layout": "ready"},
             {"name": "box-b", "layout": "unavailable"},
             {"name": "box-c", "layout": "unavailable"},
         ]
@@ -1391,7 +1391,7 @@ class OutlineRenderBudget(unittest.TestCase):
                     },
                     "machines": {
                         "local": {"ok": True, "at": 10000},
-                        "box-a": {"ok": False, "stale": True, "at": 9000, "error": "unreachable"},
+                        "box-a": {"ok": True, "at": 10000},
                         "box-b": {"ok": False, "stale": True, "at": 9000, "error": "unreachable"},
                         "box-c": {"ok": False, "stale": True, "at": 9000, "error": "unreachable"},
                     },
@@ -1412,6 +1412,7 @@ class OutlineRenderBudget(unittest.TestCase):
         state = self._multi_machine_state()
         r = run_outline_real_kit(
             """
+            Date.now = () => 10000;
             panel.scope = "all";
             panel.liveOnly = false;
             resetCounts();

@@ -27,3 +27,18 @@ export function feedLine(at, now = Date.now()) {
 export function publishDue({ same, now, beatAt }) {
   return !same || now - beatAt >= FEED_BEAT_MS;
 }
+
+// True when the feed payload is fresh for `address` (global payload is not paused, and the address's machine
+// entry—if present—is neither stale, failed, nor paused). Synthetic fixtures without `at`/`machines` stay fresh.
+export function feedFreshFor(feed, address, now = Date.now()) {
+  if (!feed || typeof feed !== "object") return false;
+  if (feedPaused(feed.at, now)) return false;
+  const mkey = typeof address === "string" && address.includes("/")
+    ? address.slice(0, address.indexOf("/"))
+    : "local";
+  const m = feed.machines && typeof feed.machines === "object" ? feed.machines[mkey] : null;
+  if (m && typeof m === "object") {
+    if (m.stale === true || m.ok === false || feedPaused(m.at, now)) return false;
+  }
+  return true;
+}
