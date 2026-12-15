@@ -469,7 +469,7 @@ class OverlayKeyContext(unittest.TestCase):
 
     def test_ob_switcher_binds_overlay_keys_and_cycles_mode_and_rebinds_on_keys_reload(self):
         with tempfile.TemporaryDirectory(prefix="ob-switcher-keys-") as folder:
-            for f in ("main.js", "commands.js", "titles.js", "modes.js", "names.js", "fuzzy_match.js"):
+            for f in ("main.js", "commands.js", "titles.js", "modes.js", "names.js", "fuzzy_match.js", "notes.js", "touches.js"):
                 shutil.copy(os.path.join(ROOT, "mods", "ob-switcher", f), os.path.join(folder, f))
             src = Path(folder, "main.js").read_text(encoding="utf-8")
             src = local_imports(src)
@@ -504,6 +504,10 @@ class OverlayKeyContext(unittest.TestCase):
                 "export const home = () => '/srv/people/someone';\n"
                 "export const settings = () => ({ zoom: 1 });\n"
                 "export const commands = () => [];\n"
+                "export const appHome = () => '/srv/app';\n"
+                "export const readTextFile = async () => null;\n"
+                "export const exec = async () => ({ code: 0, stdout: '', stderr: '' });\n"
+                "export const notify = (n) => state.ran.push(['notify', n]);\n"
                 "export const keys = () => state.keys;\n"
                 "export const window = () => ({ platform: 'linux' });\n",
                 encoding="utf-8",
@@ -573,7 +577,7 @@ class OverlayKeyContext(unittest.TestCase):
             self.assertIn(["tab", "ob_switcher.tab"], got["boundKeys"])
             self.assertIn(["shift-tab", "ob_switcher.shift_tab"], got["boundKeys"])
             self.assertIn(["enter", "ob_switcher.open"], got["boundKeys"])
-            self.assertEqual(got["submitHandlers"], [False, False, False, False])
+            self.assertEqual(got["submitHandlers"], [False, False, False, False, False])
             self.assertEqual(got["keyContext"], "ObSwitcher")
             for act in ("ob_switcher.escape", "ob_switcher.down", "ob_switcher.up", "ob_switcher.pagedown",
                         "ob_switcher.pageup", "ob_switcher.tab", "ob_switcher.shift_tab", "ob_switcher.open",
@@ -741,7 +745,7 @@ class SessionsModeAndFullSearch(unittest.TestCase):
 
     def _run_switcher(self, script):
         with tempfile.TemporaryDirectory(prefix="ob-switcher-sessions-") as folder:
-            for f in ("main.js", "commands.js", "titles.js", "modes.js", "names.js", "fuzzy_match.js"):
+            for f in ("main.js", "commands.js", "titles.js", "modes.js", "names.js", "fuzzy_match.js", "notes.js", "touches.js"):
                 src_path = os.path.join(ROOT, "mods", "ob-switcher", f)
                 if os.path.exists(src_path):
                     shutil.copy(src_path, os.path.join(folder, f))
@@ -791,6 +795,10 @@ class SessionsModeAndFullSearch(unittest.TestCase):
                 "export const settings = () => ({ zoom: 1 });\n"
                 "export const commands = () => [];\n"
                 "export const keys = () => [];\n"
+                "export const appHome = () => '/srv/app';\n"
+                "export const readTextFile = async () => null;\n"
+                "export const exec = async () => ({ code: 0, stdout: '', stderr: '' });\n"
+                "export const notify = (n) => state.ran.push(['notify', n]);\n"
                 "export const window = () => ({ platform: 'macos' });\n",
                 encoding="utf-8",
             )
@@ -892,7 +900,7 @@ class EffectiveStatusSwitcher(unittest.TestCase):
                 if f.name == "kit.js":
                     txt = local_imports(txt)
                 (p / f.name).write_text(txt, encoding="utf-8")
-            for name in ("main.js", "commands.js", "titles.js", "modes.js", "fuzzy_match.js"):
+            for name in ("main.js", "commands.js", "titles.js", "modes.js", "fuzzy_match.js", "notes.js"):
                 txt = Path(ROOT, "mods", "ob-switcher", name).read_text(encoding="utf-8")
                 if name == "main.js":
                     txt = local_imports(txt)
@@ -932,6 +940,7 @@ class EffectiveStatusSwitcher(unittest.TestCase):
                 "export const home = () => '/srv/home';\n"
                 "export const appHome = () => '/app';\n"
                 "export const readTextFile = async () => null;\n"
+                "export const notify = () => {};\n"
                 "export const settings = () => ({ zoom: 1 });\n"
                 "export const commands = () => [];\n"
                 "export const keys = () => [];\n"
@@ -987,6 +996,232 @@ class EffectiveStatusSwitcher(unittest.TestCase):
                 "agentBlk": "blocked",
                 "childCron": "working",
             })
+
+
+NOTES_MODULE = os.path.join(ROOT, "mods", "ob-switcher", "notes.js")
+
+
+@unittest.skipUnless(NODE, "node is not installed")
+class NotesModePrefix(unittest.TestCase):
+    """Typing "[[" lists the vault's notes, the way ">" lists commands: a prefix mode, outside the Tab cycle."""
+
+    def test_double_bracket_enters_notes_from_any_mode(self):
+        self.assertEqual(run_modes('return M.modeForQuery("go", null, "[[");'), {"mode": "notes", "base": "go"})
+        self.assertEqual(run_modes('return M.modeForQuery("views", null, "[[wiki");'), {"mode": "notes", "base": "views"})
+
+    def test_deleting_the_brackets_returns_to_the_mode_you_came_from(self):
+        self.assertEqual(run_modes('return M.modeForQuery("notes", "views", "[");'), {"mode": "views", "base": "views"})
+        self.assertEqual(run_modes('return M.modeForQuery("notes", "go", "");'), {"mode": "go", "base": "go"})
+
+    def test_one_prefix_mode_to_the_other_keeps_the_base(self):
+        self.assertEqual(run_modes('return M.modeForQuery("notes", "views", ">");'), {"mode": "commands", "base": "views"})
+        self.assertEqual(run_modes('return M.modeForQuery("commands", "views", "[[");'), {"mode": "notes", "base": "views"})
+
+    def test_a_prefix_mode_is_never_the_base(self):
+        self.assertEqual(run_modes('return M.modeForQuery("notes", "notes", "zen");'), {"mode": "go", "base": "go"})
+        self.assertEqual(run_modes('return M.modeForQuery("commands", "notes", "zen");'), {"mode": "go", "base": "go"})
+
+    def test_body_drops_the_brackets(self):
+        self.assertEqual(run_modes('return [M.bodyOf("[[wiki obs"), M.bodyOf(" [[ wiki "), M.bodyOf("[[wiki]]"), M.bodyOf("[[")];'),
+                         ["wiki obs", "wiki", "wiki", ""])
+
+    def test_query_text_follows_the_mode(self):
+        self.assertEqual(run_modes('return [M.queryForMode("notes", "wiki"), M.queryForMode("notes", ""), '
+                                   'M.queryForMode("go", "[[wiki"), M.queryForMode("commands", "[[wiki"), '
+                                   'M.queryForMode("notes", "> zen")];'),
+                         ["[[wiki", "[[", "wiki", "> wiki", "[[zen"])
+
+    def test_notes_is_outside_the_tab_cycle_and_tab_leaves_it(self):
+        self.assertEqual(run_modes('return M.MODES;'), ["go", "views", "commands"])
+        self.assertEqual(run_modes('return [M.nextMode("notes"), M.tabHint("notes")];'), ["go", "→ Sessions"])
+
+    def test_header_placeholder_and_rows(self):
+        self.assertEqual(run_modes('return [M.headerLabel("notes"), M.placeholder("notes")];'), ["Notes", "Link a note…"])
+        self.assertTrue(run_modes('return M.allowsRow("notes", {kind: "note"});'))
+        self.assertFalse(run_modes('return M.allowsRow("notes", {kind: "tab"});'))
+        self.assertFalse(run_modes('return M.allowsRow("go", {kind: "note"});'))
+
+
+FILES = [
+    "inbox/2026-01-02.md", "wiki/tools/Beta.md", "projects/beta/notes/Plan.md", "boards/Map.canvas",
+    "wiki/tools/Alpha.md",
+]
+
+
+@unittest.skipUnless(NODE, "node is not installed")
+class NotesList(unittest.TestCase):
+    """notes.js: which vault files can be linked, the link text, and the ranked rows."""
+
+    def rows(self, query, files=FILES, max_rows=50):
+        return call_module(NOTES_MODULE, "N", "return N.noteRows({ files: P.files, query: P.query, match, max: P.max });",
+                           {"files": files, "query": query, "max": max_rows}, consts=f"const match = {MATCH};\n")
+
+    def test_link_is_the_full_vault_path_without_md(self):
+        got = call_module(NOTES_MODULE, "N", 'return ["wiki/tools/Beta.md", "Top.MD", "boards/Map.canvas"].map(N.linkFor);')
+        self.assertEqual(got, ["[[wiki/tools/Beta]]", "[[Top]]", "[[boards/Map.canvas]]"])
+
+    def test_only_notes_and_canvases_outside_hidden_and_danger_folders_are_linkable(self):
+        got = call_module(NOTES_MODULE, "N", "return N.linkable(P);", [
+            "wiki/A.md", "img/shot.png", "boards/Map.canvas", ".trash/Old.md", "danger/keys.md", "x/Danger/y.md", "a/.hidden/b.md",
+        ])
+        self.assertEqual(got, ["wiki/A.md", "boards/Map.canvas"])
+
+    def test_empty_query_keeps_the_listing_order_and_stops_at_the_cap(self):
+        got = self.rows("", max_rows=3)
+        self.assertEqual([r["item"]["rel"] for r in got], FILES[:3])
+        self.assertEqual(got[1]["item"], {
+            "key": "note:wiki/tools/Beta.md", "kind": "note", "label": "Beta", "context": "wiki/tools",
+            "rel": "wiki/tools/Beta.md", "link": "[[wiki/tools/Beta]]",
+        })
+
+    def test_a_title_match_beats_a_folder_match(self):
+        got = self.rows("beta")
+        self.assertEqual([r["item"]["rel"] for r in got], ["wiki/tools/Beta.md", "projects/beta/notes/Plan.md"])
+
+    def test_a_query_can_match_the_path(self):
+        self.assertEqual([r["item"]["rel"] for r in self.rows("tools/alpha")], ["wiki/tools/Alpha.md"])
+
+    def test_no_match_is_empty(self):
+        self.assertEqual(self.rows("zzz"), [])
+
+
+LOAD = (
+    "const calls = [];\n"
+    "const host = (o) => ({\n"
+    "  appHome: '/srv/app', home: '/srv/people/someone',\n"
+    "  readTextFile: async (f) => { calls.push(['read', f]); return o.json; },\n"
+    "  exec: async (prog, args, opts) => {\n"
+    "    calls.push([prog, args, opts]);\n"
+    "    if (prog === 'rg' && o.noRg) throw new Error('not found');\n"
+    "    return { code: 0, stdout: prog === 'rg' ? o.rg : o.find, stderr: '' };\n"
+    "  },\n"
+    "});\n"
+)
+
+
+def load(opts):
+    code = (f'import * as N from "{Path(NOTES_MODULE).as_uri()}";\n' + LOAD
+            + f"const out = await N.loadNotes(host({json.dumps(opts)}));\n"
+            + "console.log(JSON.stringify({ out, calls }));\n")
+    return run_module(code)
+
+
+@unittest.skipUnless(NODE, "node is not installed")
+class NotesLoad(unittest.TestCase):
+    """notes.js: the vault is the one in obsidian.json; rg lists it newest first, find when rg is missing."""
+
+    def test_lists_the_vault_in_obsidian_json_newest_first(self):
+        got = load({"json": '{"vault": "~/vault/"}', "rg": "b/New.md\na/Old.md\nboards/Map.canvas\n"})
+        self.assertEqual(got["out"], {"root": "/srv/people/someone/vault", "error": None,
+                                      "files": ["b/New.md", "a/Old.md", "boards/Map.canvas"]})
+        self.assertEqual(got["calls"][0], ["read", "/srv/app/obsidian.json"])
+        self.assertEqual(got["calls"][1], ["rg", ["--files", "--sortr", "modified", "-g", "*.md", "-g", "*.canvas"],
+                                           {"cwd": "/srv/people/someone/vault"}])
+
+    def test_find_lists_it_when_rg_is_missing(self):
+        got = load({"json": '{"vault": "/data/vault"}', "noRg": True, "find": "./a/Old.md\n./img/x.png\n./b/New.md\n"})
+        self.assertEqual(got["out"]["files"], ["a/Old.md", "b/New.md"])
+        self.assertEqual(got["calls"][2][0], "find")
+        self.assertEqual(got["calls"][2][2], {"cwd": "/data/vault"})
+
+    def test_no_vault_is_an_error_and_runs_nothing(self):
+        for text in (None, "{}", '{"vault": "relative/path"}', "not json"):
+            got = load({"json": text})
+            self.assertIsNone(got["out"]["root"], text)
+            self.assertEqual(got["out"]["files"], [], text)
+            self.assertIn("vault", got["out"]["error"].lower(), text)
+            self.assertEqual(len(got["calls"]), 1, text)
+
+
+@unittest.skipUnless(NODE, "node is not installed")
+class NotesPaste(unittest.TestCase):
+    def test_paste_goes_to_the_terminal_and_the_clipboard_is_put_back(self):
+        code = (f'import * as N from "{Path(NOTES_MODULE).as_uri()}";\n'
+                "let clip = 'mine';\n"
+                "const log = [];\n"
+                "const cx = { read_from_clipboard: () => clip, write_to_clipboard: (t) => { clip = t; log.push(['clip', t]); },\n"
+                "  sleep: async (ms) => { log.push(['sleep', ms]); } };\n"
+                "await N.pasteInto('t7', '[[wiki/A]]', { cx, run: (a, b) => log.push([a, b ?? null]) });\n"
+                "console.log(JSON.stringify({ log, clip }));\n")
+        got = run_module(code)
+        self.assertEqual(got["log"][:3], [["clip", "[[wiki/A]]"], ["pane.focus", {"terminal": "t7"}], ["terminal.paste", None]])
+        self.assertEqual(got["log"][3][0], "sleep")
+        self.assertEqual(got["clip"], "mine")
+
+
+@unittest.skipUnless(NODE, "node is not installed")
+class NotesModeInTheSwitcher(unittest.TestCase):
+    """main.js: "[[" in the switcher lists notes; Enter pastes the link into the terminal it opened over, then closes."""
+
+    # sw.notes and sw.target stand in for what init loads (the vault listing) and reads (the focused terminal).
+    SETUP = (
+        "let clip = 'mine';\n"
+        "const tasks = [];\n"
+        "const cx2 = { ...cx, read_from_clipboard: () => clip, write_to_clipboard: (t) => { clip = t; },\n"
+        "  sleep: async () => {}, spawn: (fn) => tasks.push(fn(cx2)) };\n"
+        "sw.notes = { root: '/v', error: null, files: ['inbox/2026-01-02.md', 'wiki/tools/Beta.md', 'wiki/tools/Alpha.md'] };\n"
+    )
+
+    def run_switcher(self, script):
+        return SessionsModeAndFullSearch._run_switcher(self, self.SETUP + script)
+
+    def test_double_bracket_lists_notes_and_enter_pastes_the_link(self):
+        got = self.run_switcher(
+            "sw.target = 't3';\n"
+            "sw.command('query:[[beta', cx2);\n"
+            "const rs = sw.rows();\n"
+            "sw.command('enter', cx2);\n"
+            "const closedBefore = state.closed.length;\n"
+            "await Promise.all(tasks);\n"
+            "console.log(JSON.stringify({ mode: sw.mode, rows: rs.map((r) => r.item?.key ?? r.head), ran: state.ran, clip,\n"
+            "  closedBefore, closed: state.closed }));\n"
+        )
+        self.assertEqual(got["mode"], "notes")
+        self.assertEqual(got["rows"], ["note:wiki/tools/Beta.md"])
+        self.assertEqual(got["ran"], [["pane.focus", {"terminal": "t3"}], ["terminal.paste", None]])
+        self.assertEqual(got["clip"], "mine")
+        # The popup's tasks end when it closes: it stays open until the paste is done.
+        self.assertEqual(got["closedBefore"], 0)
+        self.assertEqual(got["closed"], ["sw-ov"])
+
+    def test_empty_brackets_list_the_newest_notes(self):
+        got = self.run_switcher(
+            "sw.command('query:[[', cx2);\n"
+            "console.log(JSON.stringify(sw.rows().map((r) => r.item?.key ?? r.head)));\n"
+        )
+        self.assertEqual(got, ["note:inbox/2026-01-02.md", "note:wiki/tools/Beta.md", "note:wiki/tools/Alpha.md"])
+
+    def test_without_a_terminal_the_link_is_copied(self):
+        got = self.run_switcher(
+            "sw.target = null;\n"
+            "sw.command('query:[[alpha', cx2);\n"
+            "sw.command('enter', cx2);\n"
+            "await Promise.all(tasks);\n"
+            "console.log(JSON.stringify({ ran: state.ran, clip, closed: state.closed }));\n"
+        )
+        self.assertEqual(got["clip"], "[[wiki/tools/Alpha]]")
+        self.assertEqual([r[0] for r in got["ran"]], ["notify"])
+        self.assertEqual(got["closed"], ["sw-ov"])
+
+    def test_the_listing_states_are_shown_as_headings(self):
+        got = self.run_switcher(
+            "sw.command('query:[[zzz', cx2);\n"
+            "const none = sw.rows();\n"
+            "sw.notes = null;\n"
+            "const loading = sw.rows();\n"
+            "sw.notes = { root: null, files: [], error: 'No vault set.' };\n"
+            "console.log(JSON.stringify([none, loading, sw.rows()]));\n"
+        )
+        self.assertEqual(got, [[{"head": "No notes matching “zzz”"}], [{"head": "Listing the vault…"}], [{"head": "No vault set."}]])
+
+    def test_deleting_the_brackets_goes_back_to_sessions(self):
+        got = self.run_switcher(
+            "sw.command('query:[[be', cx2);\n"
+            "const a = sw.mode;\n"
+            "sw.command('query:be', cx2);\n"
+            "console.log(JSON.stringify([a, sw.mode]));\n"
+        )
+        self.assertEqual(got, ["notes", "go"])
 
 
 if __name__ == "__main__":

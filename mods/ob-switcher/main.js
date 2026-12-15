@@ -4,6 +4,8 @@
 // Empty query: Recent visits, then Bookmarks, then every other tab. Modes (modes.js is the rule set):
 // Sessions (default), Views (sidebar views only), Commands (Vaultr and Herdr commands; ctrl-shift-p,
 // or ">" typed in any mode), and Move (ctrl-shift-m: move the active tab). Tab cycles Sessions, Views, Commands.
+// Notes ("[[" typed in any mode; notes.js): the vault's notes, newest first; Enter pastes a [[link]] to the chosen
+// note into the terminal the switcher opened over, without submitting it (copied instead when there is none).
 //
 // Keys: ↑/↓ (PgUp/PgDn) move, Enter open, Shift+Enter create a tab named like the query,
 // Ctrl/Cmd+Enter run Full Search for the query in ob-search (or open to the right for terminal rows),
@@ -16,7 +18,7 @@ import { View, div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, ScrollHandle, Scrollbar } from "gpui-base";
 import {
   props, run, closeOverlay, nextCommand, shared, spaces, panes, agents, terminals, layout, layouts, settings, commands, keys,
-  home, window as appWindow,
+  home, window as appWindow, appHome, exec, readTextFile, notify,
 } from "herdr";
 import {
   S, tc, alpha, icon, programIcon, avatar, statusMark, highlight, machineLabel, tabLabel, paneLabelOf, liveTitleOf,
@@ -28,7 +30,8 @@ import {
 import { commandRows, VAULTR_COMMANDS } from "./commands.js";
 import { switcherFuzzy } from "./fuzzy_match.js";
 import { sessionTitles, bestTitle } from "./titles.js";
-import { MODES, nextMode, placeholder, headerLabel, tabHint, modeForQuery, queryForMode, bodyOf, allowsRow } from "./modes.js";
+import { MODES, nextMode, placeholder, headerLabel, tabHint, modeForQuery, queryForMode, bodyOf, allowsRow, isPrefixMode } from "./modes.js";
+import { loadNotes, noteRows, pasteInto } from "./notes.js";
 
 const ROW_H = 34;
 const HEAD_H = 28;
@@ -53,8 +56,8 @@ export default class Switcher extends View {
     this.bindKeys(cx);
     // One input per mode (an InputState's placeholder is fixed); a mode change swaps them, keeping the text.
     this.inputs = {};
-    for (const m of ["go", "views", "commands", "move"]) {
-      const inp = InputState.new({ placeholder: m === "move" ? "Find a space or a position…" : placeholder(m) });
+    for (const m of ["go", "views", "commands", "move", "notes"]) {
+      const inp = InputState.new({ placeholder: placeholder(m) });
       inp.on("change", (_e, cx) => { if (this.input !== inp) return; this.typed(inp.value()); this.reveal(); cx.notify(); });
       if (!hasBindKeys) {
         inp.on("submit", (_e, cx) => {
@@ -79,6 +82,17 @@ export default class Switcher extends View {
         try { this.command(c, cx); } catch (e) { console.log(`ob-switcher: ${c} failed: ${e?.stack ?? e}`); }
         cx.notify();
       }
+    });
+    // Notes mode. The terminal a link goes to is the one that had the keyboard when the switcher opened over it.
+    // The vault is listed once, the first time "[[" is typed: this.notes is null until then, { root, files, error }.
+    this.target = current().terminal ?? null;
+    this.notes = null;
+    this.noteCache = null;
+    const wanted = new Promise((start) => { this.wantNotes = start; });
+    cx.spawn(async (cx) => {
+      await wanted;
+      this.notes = await loadNotes({ exec, readTextFile, appHome: appHome(), home: home() });
+      cx.notify();
     });
   }
 
@@ -146,6 +160,7 @@ export default class Switcher extends View {
   setMode(m, text = this.query) {
     this.mode = m;
     this.query = text;
+    if (m === "notes") this.wantNotes();
     const next = this.inputs[m];
     if (next && next !== this.input) {
       this.input = next;
@@ -158,8 +173,8 @@ export default class Switcher extends View {
   // Select a mode from Tab, the header or a command: Commands keeps the mode it came from as its base.
   select(m) {
     if (m === this.mode) return;
-    if (m === "commands" && this.mode !== "commands") this.base = this.mode;
-    if (m !== "commands" && this.mode === "commands") this.base = m;
+    if (m === "commands" && !isPrefixMode(this.mode)) this.base = this.mode;
+    if (m !== "commands" && isPrefixMode(this.mode)) this.base = m;
     this.setMode(m, queryForMode(m, this.query));
   }
   // Tab (step 1) or Shift+Tab (step -1).
@@ -319,6 +334,7 @@ export default class Switcher extends View {
   // ---------------------------------------------------------------- rows
   // rows: [{ head }, { item, hits }]; picks: indexes of selectable rows.
   rows() {
+    if (this.mode === "notes") return this.noteRows();
     const { items, byKey, bmItems, cur } = this.model();
     const query = this.query.trim();
     const out = [];
@@ -387,6 +403,40 @@ export default class Switcher extends View {
       out.push({ item: { key: "create:space", kind: "create", label: `Create space ${q(query)}`, context: machineLabel(m?.machine ?? null), lead: () => icon("folder-plus", S.icon), go: () => run("space.new", { name: query, machine: m?.machine ?? "" }), create: "space" } });
     }
     return out;
+  }
+
+  // Notes mode: the vault's notes matching the text after "[[". rows() runs several times per key press, so the
+  // ranked list is kept until the text or the listing changes.
+  noteRows() {
+    const n = this.notes;
+    if (!n) return [{ head: "Listing the vault…" }];
+    if (n.error) return [{ head: n.error }];
+    const text = bodyOf(this.query);
+    const c = this.noteCache;
+    if (c && c.text === text && c.files === n.files) return c.rows;
+    const found = noteRows({ files: n.files, query: text, match: switcherFuzzy })
+      .map((r) => ({ ...r, item: { ...r.item, lead: () => icon("file-text", S.icon) } }));
+    const rows = found.length ? found : [{ head: `No notes matching ${q(text)}` }];
+    this.noteCache = { text, files: n.files, rows };
+    return rows;
+  }
+  // The chosen note's link goes into the prompt of the terminal the switcher opened over (not submitted); with no
+  // terminal there, it is copied. Closing the popup ends its tasks, so it closes only once the paste is done.
+  link(it, cx) {
+    const terminal = this.target;
+    cx.spawn(async (cx) => {
+      try {
+        if (terminal) await pasteInto(terminal, it.link, { cx, run });
+        else {
+          cx.write_to_clipboard(it.link);
+          notify({ title: "Copied the link", body: `${it.link}: no terminal to paste it into`, level: "info", timeout: 3000 });
+        }
+      } catch (e) {
+        notify({ title: "Quick switcher", body: String(e?.message ?? e), level: "error" });
+      } finally {
+        this.close();
+      }
+    });
   }
 
   // Recent: the visits in ob.history (newest first) and this switcher's own picks, max 10.
@@ -472,6 +522,7 @@ export default class Switcher extends View {
       run(qText ? `ob-tabs.open:ob-search@q:${qText}` : "ob-tabs.open:ob-search");
       return;
     }
+    if (it?.kind === "note") return this.link(it, cx);
     if (!it || it.disabled || !it.go) return;
     if (!it.create && it.kind !== "move" && it.kind !== "search") {
       this.recent = [it.key, ...this.recent.filter((k) => k !== it.key)].slice(0, 30);
@@ -539,7 +590,7 @@ export default class Switcher extends View {
           .child(icon("move", S.iconSm, t.muted))
           .child(div().min_w(0).truncate().text_size(S.textLg - 1).font_semibold().child(`Move ${q(tabName)} to…`))))
         .child(h_flex().h(56).flex_none().px(16).gap(10).items_center().border_b(1).border_color(t.border)
-          .child(icon(this.mode === "views" ? "layers" : this.mode === "commands" ? "terminal" : this.mode === "move" ? "move" : "search", S.icon + 2, t.dim))
+          .child(icon(this.mode === "views" ? "layers" : this.mode === "commands" ? "terminal" : this.mode === "move" ? "move" : this.mode === "notes" ? "file-text" : "search", S.icon + 2, t.dim))
           .child(div().flex_1().min_w(0).child(Input.new(this.input).h(36).text_size(S.textLg + 1).text_color(t.foreground)))
           .when(this.mode !== "move", (el) => el.child(this.modeControl(t))))
         .child(rows.length
@@ -613,7 +664,7 @@ export default class Switcher extends View {
     const items = this.mode === "move"
       ? [hint(["↑", "↓"], "to navigate"), hint(["↵"], "to move"), hint(["esc"], "to dismiss")]
       : [
-        hint(["↑", "↓"], "to navigate"), hint(["↵"], this.mode === "commands" ? "to run" : "to open"),
+        hint(["↑", "↓"], "to navigate"), hint(["↵"], this.mode === "commands" ? "to run" : this.mode === "notes" ? "to link" : "to open"),
         ...(this.mode === "go" ? [hint([mod, "↵"], "full search"), hint(["⇧", "↵"], "to create")] : []),
         hint(["tab"], tabHint(this.mode)), hint(["esc"], "to dismiss"),
       ];
