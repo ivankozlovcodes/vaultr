@@ -662,6 +662,108 @@ class WorkingSubagentRecordRollup(unittest.TestCase):
             "tabParentOfSchedKid": "working",
         })
 
+    def test_effective_status_fanout_stays_bounded_with_render_snapshot_and_handles_cycles(self):
+        # 20 terminals including cross-machine children and a parent cycle, with a rich ob.subagents feed.
+        terminals = [
+            {"address": f"t{i}", "parent": None, "state": "live", "status": "idle"}
+            for i in range(16)
+        ] + [
+            {"address": "box/t101", "parent": "t0", "state": "live", "status": "working"},
+            {"address": "box/t102", "parent": "box/t101", "state": "live", "status": "idle"},
+            {"address": "box/cycA", "parent": "box/cycB", "state": "live", "status": "idle"},
+            {"address": "box/cycB", "parent": "box/cycA", "state": "live", "status": "working"},
+        ]
+        terms_feed = {
+            f"t{i}": {"provider": "alpha", "title": f"S{i}", "scheduled": 1 if i == 5 else 0}
+            for i in range(16)
+        }
+        terms_feed["box/t102"] = {"provider": "alpha", "scheduled": 1}
+        state = {
+            "terminals": terminals,
+            "shared": {
+                "ob.subagents": {
+                    "v": 2,
+                    "providers": {"alpha": {"id": "alpha", "name": "Alpha", "noun": "worker", "caps": ["title", "subagents"]}},
+                    "terms": terms_feed,
+                    "subagents": [
+                        {"key": "local:s1", "machine": None, "parent": "t2", "provider": "alpha", "id": "s1", "live": True, "ended": False},
+                    ],
+                    "runs": [],
+                },
+            },
+        }
+        # Instrument shared("ob.subagents") and terminals() reads directly via run_kit helper copy.
+        folder = tempfile.mkdtemp(prefix="kit-att-budget-")
+        try:
+            for p in KIT_DIR.glob("*.js"):
+                src = p.read_text(encoding="utf-8")
+                if p.name == "kit.js":
+                    src = local_imports(src)
+                (Path(folder) / p.name).write_text(src, encoding="utf-8")
+            (Path(folder) / "gpui-kit.js").write_text(
+                "const el = () => new Proxy(() => el(), { get: () => el }); export const div = el, svg = el, image = el;\n",
+                encoding="utf-8",
+            )
+            (Path(folder) / "gpui-base.js").write_text(
+                "const el = () => new Proxy(() => el(), { get: () => el }); export const h_flex = el, v_flex = el;\n",
+                encoding="utf-8",
+            )
+            (Path(folder) / "herdr.js").write_text(
+                f"export const S = {json.dumps(state)};\n"
+                "export const counts = { sharedSubagents: 0, terminals: 0 };\n"
+                "export const theme = () => ({});\n"
+                "export const run = () => {};\n"
+                "export const exec = async () => ({ code: 0, stdout: '' });\n"
+                "export const openOverlay = () => {};\n"
+                "export const closeOverlay = () => {};\n"
+                "export const layout = () => ({});\n"
+                "export const shared = (k) => { if (k === 'ob.subagents') counts.sharedSubagents++; return S.shared?.[k]; };\n"
+                "export const setShared = (k, v) => { S.shared[k] = v; };\n"
+                "export const keys = () => [];\n"
+                "export const spaces = () => [];\n"
+                "export const agents = () => [];\n"
+                "export const terminals = () => { counts.terminals++; return S.terminals; };\n"
+                "export const panes = () => [];\n"
+                "export const focused = () => null;\n"
+                "export const home = () => '/srv/home';\n"
+                "export const appHome = () => '/app';\n"
+                "export const readTextFile = async () => { throw new Error('ENOENT'); };\n"
+                "export const window = () => ({ platform: 'linux' });\n",
+                encoding="utf-8",
+            )
+            script = (
+                f'import * as K from "{(Path(folder) / "kit.js").as_uri()}";\n'
+                f'import {{ S, counts }} from "{(Path(folder) / "herdr.js").as_uri()}";\n'
+                "const res = K.withRenderSnapshot(() => {\n"
+                "  const tmap = K.terminalsByAddress();\n"
+                "  const out = {};\n"
+                "  for (const t of S.terminals) {\n"
+                "    out[t.address] = K.effectiveStatus(t.status, t.address, tmap);\n"
+                "  }\n"
+                "  return out;\n"
+                "});\n"
+                "const snapCounts = { ...counts };\n"
+                "// Mutate feed after snapshot: subsequent call sees updated status.\n"
+                "S.shared['ob.subagents'] = { ...S.shared['ob.subagents'], terms: { ...S.shared['ob.subagents'].terms, t7: { provider: 'alpha', scheduled: 1 } } };\n"
+                "const t7After = K.effectiveStatus('idle', 't7');\n"
+                "console.log(JSON.stringify({ res, snapCounts, t7After }));\n"
+            )
+            out = subprocess.run([NODE, "--input-type=module", "-e", script], capture_output=True, text=True, timeout=60)
+            if out.returncode != 0:
+                raise AssertionError(out.stderr.strip() or "node failed")
+            got = json.loads(out.stdout)
+        finally:
+            shutil.rmtree(folder, ignore_errors=True)
+        self.assertEqual(got["res"]["t0"], "working")      # cross-machine child box/t101 working
+        self.assertEqual(got["res"]["t2"], "working")      # live subagent
+        self.assertEqual(got["res"]["t5"], "working")      # scheduled=1
+        self.assertEqual(got["res"]["t7"], "idle")         # plain idle
+        self.assertEqual(got["res"]["box/t102"], "working")  # scheduled=1
+        self.assertEqual(got["res"]["box/cycA"], "working")  # cycle-safe descendant working
+        self.assertEqual(got["t7After"], "working")        # zero stale cache after snapshot
+        self.assertEqual(got["snapCounts"]["sharedSubagents"], 1)
+        self.assertEqual(got["snapCounts"]["terminals"], 1)
+
 
 if __name__ == "__main__":
     unittest.main()

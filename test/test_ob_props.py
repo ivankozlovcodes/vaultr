@@ -218,7 +218,7 @@ def run_obc(body, feed=None, records=None):
         )
         kit = ["machineOf", "tabLabel", "paneName", "dur", "ago", "fmtTokens", "fmtCost", "normStatus", "copyText", "base", "hasMod",
                "parentAddrOf", "isChildTerminalOf", "getHidden", "updateHidden", "patchHidden", "normHidden", "isSpaceHidden", "isTabHidden",
-               "terminalsByAddress"]
+               "terminalsByAddress", "renderFrame"]
         Path(folder, "kit.js").write_text(
             'export const MOD = "ob-props";\n'
             f"export {{ followTarget }} from {json.dumps(FOLLOW.as_uri())};\n"
@@ -496,7 +496,7 @@ class PropsDragPaths(unittest.TestCase):
 
     def test_location_tab_row_uses_tabLabel_not_session_label_slice(self):
         src = Path(ROOT, "mods", "ob-props", "main.js").read_text(encoding="utf-8")
-        self.assertIn('this.kv(t, "tab", "Tab", s.tab ? tabLabel(s.tab, panes()) : "—"', src)
+        self.assertIn('this.kv(t, "tab", "Tab", s.tab ? tabLabel(s.tab, ps) : "—"', src)
         self.assertNotIn('s.label.split(" / ").slice(1)', src)
 
 

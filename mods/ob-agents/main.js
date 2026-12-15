@@ -23,7 +23,7 @@ import {
   normHidden, isMachineHidden, isSpaceHidden, isTabHidden, getHidden,
   agentAttention, effectiveStatus, attentionRank, attentionCounts, isNeedsYou, isDismissed, dismissStamp, getDismissed, setDismissed,
   pruneDismissedNow, terminalsByAddress,
-  splitCmd, lsGet, lsSet,
+  splitCmd, lsGet, lsSet, withRenderSnapshot,
 } from "./kit.js";
 
 // Sections by kit attentionRank: 4 Needs you, 3 Done, 2 Working, 1 Idle.
@@ -246,89 +246,91 @@ export default class Agents extends View {
   }
 
   render(cx) {
-    const t = theme();
-    takeFocus(this, cx, props()?.slot ?? "ob-agents", this.handle, () => { this.kbd = true; if (!this.cursor) this.cursor = this.order[0] ?? null; });
-    const now = Date.now();
-    const compact = this.w < 220;
-    const { list, groups, label, byPriority, since } = this.listModel(now, true);
-    setAgentOrder(list.map((a) => a.address));
+    return withRenderSnapshot(() => {
+      const t = theme();
+      takeFocus(this, cx, props()?.slot ?? "ob-agents", this.handle, () => { this.kbd = true; if (!this.cursor) this.cursor = this.order[0] ?? null; });
+      const now = Date.now();
+      const compact = this.w < 220;
+      const { list, groups, label, byPriority, since } = this.listModel(now, true);
+      setAgentOrder(list.map((a) => a.address));
 
-    const rows = [];
-    this.rowIndex = new Map();
-    this.order = [];
-    const f = focused();
-    for (const g of groups) {
-      const open = !this.folded.has(g.id);
-      const top = g.members.reduce((m, a) => (attentionRank(a.status) > attentionRank(m) ? a.status : m), null);
-      rows.push(sectionHeader({
-        id: `grp-${g.id}`, title: g.label.toUpperCase(), count: g.members.length, open, color: g.status ? t[g.status] : undefined,
-        onToggle: (_e, cx) => { this.toggleFold(g.id); cx.notify(); },
-        right: !open && !byPriority && top && top !== "idle" ? [statusMark(top)] : [],
-      }));
-      if (!open) continue;
-      for (const a of g.members) {
-        const full = !byPriority || a.pinned || g.id === "pinned";
-        const detail = label(a);
-        const name = byPriority || a.pinned ? a.space_name || detail : /^\d+$/.test(detail) ? a.program?.name || detail : detail;
-        const more = byPriority || a.pinned ? (/^\d+$/.test(detail) || detail === name ? null : detail) : null;
-        const machine = machineOf(a.address);
-        const when = since(a);
-        const hov = this.hovered === a.address;
-        const right = [];
-        const dismissed = a.status !== a.real && isNeedsYou(a.real);
-        if (hov && isNeedsYou(a.real)) right.push(iconButton({ id: `dis-${a.address}`, icon: dismissed ? "rotate-ccw" : "check", size: 20, iconSize: S.iconXs,
-          tip: dismissed ? "Restore: flag it as needing you again" : "Dismiss: seen, stop flagging it until its status changes",
-          onClick: (_e, cx) => { this.toggleDismiss(a.address); this.hovered = null; cx.notify(); } }));
-        if (hov) right.push(iconButton({ id: `pin-${a.address}`, icon: a.pinned ? "pin-off" : "pin", size: 20, iconSize: S.iconXs, tip: a.pinned ? "Unpin" : "Pin to the top",
-          onClick: (_e, cx) => { run("terminal.pin", { terminal: a.address, pinned: !a.pinned }); this.hovered = null; cx.notify(); } }));
-        else if (when && !compact) right.push(div().flex_none().text_size(S.textXs).text_color(t.dim).child(duration(now - when)));
-        right.push(this.status(t, a.status, compact, full || g.status !== "blocked"));
-        this.rowIndex.set(a.address, rows.length);
-        this.order.push(a.address);
-        const idle = a.status === "idle" && !a.focused;
-        rows.push(treeRow({
-          id: `ag-${a.address}`, depth: 0, selected: a.focused || f?.agent === a.address, cursor: this.kbd && this.cursor === a.address,
-          lead: programIcon(a.program, S.iconSm, t.muted), label: name, labelColor: idle ? t.muted : t.foreground,
-          after: [
-            more && this.w >= 200 ? div().min_w(0).flex_shrink(100).truncate().text_color(t.dim).child(`· ${more}`) : null,
-            machine && !compact ? div().flex_none().text_size(10.5).text_color(t.dim).child(machine) : null,
-            a.pinned ? icon("pin", 11, t.dim) : null,
-          ],
-          right,
-          onClick: (_e, cx) => { this.cursor = a.address; this.kbd = false; run("pane.focus", { pane: a.pane }); cx.notify(); },
-          onRight: (_e, cx) => { this.cursor = a.address; this.menu(a.address); cx.notify(); },
-        }).on_hover((on, cx) => { const v = on ? a.address : this.hovered === a.address ? null : this.hovered; if (v !== this.hovered) { this.hovered = v; cx.notify(); } }));
+      const rows = [];
+      this.rowIndex = new Map();
+      this.order = [];
+      const f = focused();
+      for (const g of groups) {
+        const open = !this.folded.has(g.id);
+        const top = g.members.reduce((m, a) => (attentionRank(a.status) > attentionRank(m) ? a.status : m), null);
+        rows.push(sectionHeader({
+          id: `grp-${g.id}`, title: g.label.toUpperCase(), count: g.members.length, open, color: g.status ? t[g.status] : undefined,
+          onToggle: (_e, cx) => { this.toggleFold(g.id); cx.notify(); },
+          right: !open && !byPriority && top && top !== "idle" ? [statusMark(top)] : [],
+        }));
+        if (!open) continue;
+        for (const a of g.members) {
+          const full = !byPriority || a.pinned || g.id === "pinned";
+          const detail = label(a);
+          const name = byPriority || a.pinned ? a.space_name || detail : /^\d+$/.test(detail) ? a.program?.name || detail : detail;
+          const more = byPriority || a.pinned ? (/^\d+$/.test(detail) || detail === name ? null : detail) : null;
+          const machine = machineOf(a.address);
+          const when = since(a);
+          const hov = this.hovered === a.address;
+          const right = [];
+          const dismissed = a.status !== a.real && isNeedsYou(a.real);
+          if (hov && isNeedsYou(a.real)) right.push(iconButton({ id: `dis-${a.address}`, icon: dismissed ? "rotate-ccw" : "check", size: 20, iconSize: S.iconXs,
+            tip: dismissed ? "Restore: flag it as needing you again" : "Dismiss: seen, stop flagging it until its status changes",
+            onClick: (_e, cx) => { this.toggleDismiss(a.address); this.hovered = null; cx.notify(); } }));
+          if (hov) right.push(iconButton({ id: `pin-${a.address}`, icon: a.pinned ? "pin-off" : "pin", size: 20, iconSize: S.iconXs, tip: a.pinned ? "Unpin" : "Pin to the top",
+            onClick: (_e, cx) => { run("terminal.pin", { terminal: a.address, pinned: !a.pinned }); this.hovered = null; cx.notify(); } }));
+          else if (when && !compact) right.push(div().flex_none().text_size(S.textXs).text_color(t.dim).child(duration(now - when)));
+          right.push(this.status(t, a.status, compact, full || g.status !== "blocked"));
+          this.rowIndex.set(a.address, rows.length);
+          this.order.push(a.address);
+          const idle = a.status === "idle" && !a.focused;
+          rows.push(treeRow({
+            id: `ag-${a.address}`, depth: 0, selected: a.focused || f?.agent === a.address, cursor: this.kbd && this.cursor === a.address,
+            lead: programIcon(a.program, S.iconSm, t.muted), label: name, labelColor: idle ? t.muted : t.foreground,
+            after: [
+              more && this.w >= 200 ? div().min_w(0).flex_shrink(100).truncate().text_color(t.dim).child(`· ${more}`) : null,
+              machine && !compact ? div().flex_none().text_size(10.5).text_color(t.dim).child(machine) : null,
+              a.pinned ? icon("pin", 11, t.dim) : null,
+            ],
+            right,
+            onClick: (_e, cx) => { this.cursor = a.address; this.kbd = false; run("pane.focus", { pane: a.pane }); cx.notify(); },
+            onRight: (_e, cx) => { this.cursor = a.address; this.menu(a.address); cx.notify(); },
+          }).on_hover((on, cx) => { const v = on ? a.address : this.hovered === a.address ? null : this.hovered; if (v !== this.hovered) { this.hovered = v; cx.notify(); } }));
+        }
       }
-    }
 
-    const body = !list.length
-      ? (agents().length
-        ? emptyState({ icon: "bot", title: "No agents in a tab", body: "Background agents are listed in Outline." })
-        : emptyState({ icon: "bot", title: "No agents yet", body: "Agents show up here when they report their status. Older versions and agents inside tmux may not." }))
-      : div().relative().flex_1().min_h(0)
-        .child(v_flex().id("list").size_full().px(4).pb(10).overflow_y_scroll().track_scroll(this.scroll).children(rows))
-        .child(Scrollbar.vertical("list").absolute().inset_0());
-    const sortInfo = SORTS.find(([id]) => id === this.sort) ?? SORTS[0];
-    const counts = attentionCounts(list.map((a) => a.status));
-    const n = (s) => counts[s] ?? 0;
-    return v_flex().id("root").track_focus(this.handle).size_full().min_h(0).bg(t.chrome).text_size(S.text)
-      .on_size_change((s, cx) => { const w = s.width / (settings().zoom ?? 1); if (Math.abs(w - this.w) > 1) { this.w = w; cx.notify(); } })
-      .on_key_down((e, cx) => {
-        if (e.key === "down") this.step(1);
-        else if (e.key === "up") this.step(-1);
-        else if (e.key === "enter") this.openAgent(this.cursor);
-        else if (e.key === "escape") { this.kbd = false; const p = focused()?.pane; if (p) run("pane.focus", { pane: p }); }
-        else return;
-        cx.stop_propagation(); cx.notify();
-      })
-      .child(h_flex().h(28).flex_none().pl(S.pad + 4).pr(S.pad).gap(10).items_center().text_size(S.textXs).text_color(t.dim)
-        .child(h_flex().flex_1().min_w(0).gap(10).items_center().overflow_hidden()
-          .when(n("blocked") > 0, (e) => e.child(h_flex().flex_none().gap(4).items_center().text_color(t.blocked).child(statusMark("blocked", 10)).child(String(n("blocked")))))
-          .when(n("working") > 0, (e) => e.child(h_flex().flex_none().gap(4).items_center().child(statusMark("working", 10)).child(String(n("working")))))
-          .when(n("done") > 0, (e) => e.child(h_flex().flex_none().gap(4).items_center().child(statusMark("done", 10)).child(String(n("done")))))
-          .when(n("idle") > 0, (e) => e.child(h_flex().flex_none().gap(4).items_center().child(statusMark("idle", 10)).child(String(n("idle"))))))
-        .child(iconButton({ id: "tb-sort", icon: "sort", size: 22, iconSize: S.iconSm, tip: `Sort agents: ${sortInfo[1]}`,
-          onClick: () => openMenu(SORTS.map(([id, l, ic]) => ({ label: l, icon: ic, checked: id === this.sort, command: `ob-agents.sort:${id}` })), { width: 210, title: "Sort agents" }) })))
-      .child(body);
+      const body = !list.length
+        ? (agents().length
+          ? emptyState({ icon: "bot", title: "No agents in a tab", body: "Background agents are listed in Outline." })
+          : emptyState({ icon: "bot", title: "No agents yet", body: "Agents show up here when they report their status. Older versions and agents inside tmux may not." }))
+        : div().relative().flex_1().min_h(0)
+          .child(v_flex().id("list").size_full().px(4).pb(10).overflow_y_scroll().track_scroll(this.scroll).children(rows))
+          .child(Scrollbar.vertical("list").absolute().inset_0());
+      const sortInfo = SORTS.find(([id]) => id === this.sort) ?? SORTS[0];
+      const counts = attentionCounts(list.map((a) => a.status));
+      const n = (s) => counts[s] ?? 0;
+      return v_flex().id("root").track_focus(this.handle).size_full().min_h(0).bg(t.chrome).text_size(S.text)
+        .on_size_change((s, cx) => { const w = s.width / (settings().zoom ?? 1); if (Math.abs(w - this.w) > 1) { this.w = w; cx.notify(); } })
+        .on_key_down((e, cx) => {
+          if (e.key === "down") this.step(1);
+          else if (e.key === "up") this.step(-1);
+          else if (e.key === "enter") this.openAgent(this.cursor);
+          else if (e.key === "escape") { this.kbd = false; const p = focused()?.pane; if (p) run("pane.focus", { pane: p }); }
+          else return;
+          cx.stop_propagation(); cx.notify();
+        })
+        .child(h_flex().h(28).flex_none().pl(S.pad + 4).pr(S.pad).gap(10).items_center().text_size(S.textXs).text_color(t.dim)
+          .child(h_flex().flex_1().min_w(0).gap(10).items_center().overflow_hidden()
+            .when(n("blocked") > 0, (e) => e.child(h_flex().flex_none().gap(4).items_center().text_color(t.blocked).child(statusMark("blocked", 10)).child(String(n("blocked")))))
+            .when(n("working") > 0, (e) => e.child(h_flex().flex_none().gap(4).items_center().child(statusMark("working", 10)).child(String(n("working")))))
+            .when(n("done") > 0, (e) => e.child(h_flex().flex_none().gap(4).items_center().child(statusMark("done", 10)).child(String(n("done")))))
+            .when(n("idle") > 0, (e) => e.child(h_flex().flex_none().gap(4).items_center().child(statusMark("idle", 10)).child(String(n("idle"))))))
+          .child(iconButton({ id: "tb-sort", icon: "sort", size: 22, iconSize: S.iconSm, tip: `Sort agents: ${sortInfo[1]}`,
+            onClick: () => openMenu(SORTS.map(([id, l, ic]) => ({ label: l, icon: ic, checked: id === this.sort, command: `ob-agents.sort:${id}` })), { width: 210, title: "Sort agents" }) })))
+        .child(body);
+    });
   }
 }

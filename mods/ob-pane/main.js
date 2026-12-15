@@ -20,7 +20,7 @@ import {
   S, tc, alpha, icon, iconButton, statusMark, needsYou, effectiveStatus, terminalsByAddress, paneLabelOf, tabLabel, machineLabel, programIcon, openMenu,
   subagentsOf, isBookmarked, toggleBookmark, bindingFor, chordLabel, tilde, stop,
   normHidden, isTabHidden, NODE, findNode, paneLightsLeftPad, isChildTerminalOf, provider, ago, copyText,
-  locateCommand,
+  locateCommand, withRenderSnapshot,
 } from "./kit.js";
 import { follow, DELAY } from "./follow.js"; // focus-to-hover
 import { isChildTerminal, detachItem, DETACH_ICON, DETACH_TIP } from "./detach.js";
@@ -215,10 +215,12 @@ export default class PaneHeader extends View {
   }
 
   render(cx) {
-    if (props()?.overlay) return this.promptsDialog(cx);
-    const zenActive = Boolean(shared()?.["ob.zen"]?.active);
-    const pr = props() ?? {};
-    return follow(this, pr.pane, this.header(cx, zenActive), pr.delay ?? DELAY);
+    return withRenderSnapshot(() => {
+      if (props()?.overlay) return this.promptsDialog(cx);
+      const zenActive = Boolean(shared()?.["ob.zen"]?.active);
+      const pr = props() ?? {};
+      return follow(this, pr.pane, this.header(cx, zenActive), pr.delay ?? DELAY);
+    });
   }
 
   header(cx, zenActive = Boolean(shared()?.["ob.zen"]?.active)) {

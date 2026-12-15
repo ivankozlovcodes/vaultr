@@ -1635,7 +1635,7 @@ def run_obc(body):
         )
         kit = ["machineOf", "tabLabel", "paneName", "dur", "ago", "fmtTokens", "fmtCost", "normStatus", "copyText", "base", "hasMod",
                "parentAddrOf", "isChildTerminalOf", "getHidden", "updateHidden", "patchHidden", "normHidden", "isSpaceHidden", "isTabHidden",
-               "terminalsByAddress"]
+               "terminalsByAddress", "renderFrame"]
         Path(folder, "kit.js").write_text(
             f"export {{ followTarget }} from {json.dumps(FOLLOW.as_uri())};\n"
             'import { makeProvider } from "./provider.js";\n'

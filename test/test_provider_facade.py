@@ -222,6 +222,58 @@ return {
 """)
         self.assertEqual(got, {"t1": 2, "t2": 0, "t3": 0, "t4": 1})
 
+    def test_single_feed_read_per_call_and_with_snapshot_indexing(self):
+        got = run_facade(PROVIDERS_SETUP + """
+let feedReads = 0;
+let feedData = {
+  v: 2,
+  providers: PROVIDERS,
+  terms: Object.fromEntries(Array.from({ length: 15 }, (_, i) => [`t${i}`, { provider: "alpha", title: `Title ${i}`, scheduled: i % 3 === 0 ? 1 : 0, transcript: `/tx/${i}.jsonl` }])),
+  runs: Array.from({ length: 8 }, (_, i) => ({ key: `local:r${i}`, machine: null, parent: `t${i % 4}`, provider: "beta", id: `run00000000${i}`, live: i % 2 === 0, steps: [{ agent: "a", status: "running", tools: [] }] })),
+  subagents: Array.from({ length: 8 }, (_, i) => ({ key: `local:a${i}`, machine: null, parent: `t${i % 4}`, provider: "alpha", id: `a${i}`, live: i % 2 === 0, ended: i % 2 === 1 })),
+};
+const p = makeProvider({ feed: () => { feedReads++; return feedData; }, exec: async () => ({ code: 0, stdout: "{}" }), readTextFile, appHome: () => "/app" });
+
+feedReads = 0;
+const oneSess = p.session("t3");
+const sessionReads = feedReads;
+
+feedReads = 0;
+const allSess = p.sessions();
+const sessionsReads = feedReads;
+
+feedReads = 0;
+const subForT0 = p.subagents({ parent: "t0" });
+const subagentsReads = feedReads;
+
+feedReads = 0;
+const snapOut = p.withSnapshot(() => {
+  const s = [];
+  for (let i = 0; i < 15; i++) {
+    s.push(p.session(`t${i}`)?.scheduled ?? 0);
+    p.subagents({ parent: `t${i}` });
+    p.of("alpha");
+  }
+  return { count: s.filter((x) => x > 0).length, t0Subs: p.subagents({ parent: "t0" }).length, listLen: p.list().length };
+});
+const snapshotReads = feedReads;
+
+// After withSnapshot exits, a mutated feed is immediately observed (no stale cache).
+feedData = { ...feedData, terms: { ...feedData.terms, t1: { ...feedData.terms.t1, scheduled: 5 } } };
+const afterSnap = p.session("t1").scheduled;
+
+return { oneSess: oneSess?.title, allSessLen: allSess.length, subForT0Len: subForT0.length, sessionReads, sessionsReads, subagentsReads, snapOut, snapshotReads, afterSnap };
+""")
+        self.assertEqual(got["oneSess"], "Title 3")
+        self.assertEqual(got["allSessLen"], 15)
+        self.assertEqual(got["subForT0Len"], 4)
+        self.assertEqual(got["sessionReads"], 1)
+        self.assertEqual(got["sessionsReads"], 1)
+        self.assertEqual(got["subagentsReads"], 1)
+        self.assertEqual(got["snapOut"], {"count": 5, "t0Subs": 4, "listLen": 3})
+        self.assertEqual(got["snapshotReads"], 1)
+        self.assertEqual(got["afterSnap"], 5)
+
 
 @unittest.skipUnless(NODE, "node is not installed")
 class ProviderFacadeAsync(unittest.TestCase):

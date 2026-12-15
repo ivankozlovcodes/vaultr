@@ -33,7 +33,7 @@ import {
   takeFocus, openMenu, openView, reveal, isBookmarked, toggleBookmark, emptyState, placedTerminals, mainAgents,
   normHidden, isMachineHidden, isSpaceHidden, isTabHidden, getHidden,
   terminalsByAddress, effectiveStatus, spaceAttention, getDismissed,
-  splitCmd, lsGet, lsSet,
+  splitCmd, lsGet, lsSet, withRenderSnapshot,
 } from "./kit.js";
 import { shownGraph, emptyCopy, activeState, activeOf, setActive, touchState, touchOn, setTouch } from "./filter.js";
 import { touchShape } from "./touch_shape.js";
@@ -135,96 +135,98 @@ export default class Graph extends View {
   // ---------------------------------------------------------------- model
   // -> { nodes: Map(key -> node), edges: [[a, b, "contain"|"link"]] }
   model() {
-    const nodes = new Map(), edges = [];
-    const add = (n) => { nodes.set(n.key, n); return n; };
-    const ps = panes(), sp = spaces();
-    const h = normHidden(shared("ob.hidden") ?? getHidden());
-    const tmap = terminalsByAddress();
-    const dis = getDismissed();
-    for (const m of machines()) {
-      if (isMachineHidden(h, m.name ?? null)) continue;
-      const k = `m:${m.name ?? "local"}`;
-      add({ key: k, kind: "m", label: machineLabel(m.name ?? null), machine: m.name ?? null, down: m.layout === "unavailable" });
-    }
-    if (!nodes.has("m:local") && !isMachineHidden(h, null)) add({ key: "m:local", kind: "m", label: machineLabel(null), machine: null });
-    const paneOf = new Map();
-    // Foreground: a main agent (its terminal is in a pane of a tab), kit/agents.js.
-    const main = new Map(mainAgents(agents(), placedTerminals(ps)).map((a) => [a.address, a]));
-    for (const s of sp) {
-      if (isMachineHidden(h, s.machine ?? null) || isSpaceHidden(h, s)) continue;
-      const visibleTabs = (s.tabs ?? []).filter((tab) => !isTabHidden(h, tab, s));
-      if ((s.tabs ?? []).length > 0 && visibleTabs.length === 0) continue;
-      const mk = `m:${s.machine ?? "local"}`;
-      if (!nodes.has(mk)) add({ key: mk, kind: "m", label: machineLabel(s.machine), machine: s.machine });
-      const sk = `s:${s.id}`;
-      add({ key: sk, kind: "s", label: s.name, parent: mk, status: spaceAttention(s, ps, tmap, dis), space: s });
-      edges.push([mk, sk, "contain"]);
-      for (const tab of visibleTabs) {
-        // No tab node: each pane is a node under its space, and the panes of one tab are joined by sibling links (shape.js).
-        // Respect manual pane.name first; for a single-pane tab, respect manual tab rename via tabLabel; otherwise use paneLabelOf without tabName suppression.
-        const mine = ps.filter((x) => x.tab === tab.id);
-        const shape = paneShape(tab.id, mine.map((p) => ({
-          pane: p.pane,
-          label: p.name?.trim() ? paneLabelOf(p) : (mine.length === 1 ? tabLabel(tab, ps) : paneLabelOf(p)),
-        })));
-        for (const sn of shape.nodes) {
-          const p = mine.find((x) => x.pane === sn.pane);
-          // A foreground pane takes its agent's status rolled up with any live sub-agents/child terminals.
-          const agent = p?.terminal ? main.get(p.terminal) : undefined;
-          const rawStatus = agent ? agent.status : p.status;
-          const status = p?.terminal ? effectiveStatus(rawStatus, p.terminal, tmap) : rawStatus;
-          add({
-            key: sn.key, kind: "p", label: sn.label, parent: sk,
-            status, space: s, tab, pane: p, program: p.program, address: p.terminal,
-            foreground: Boolean(agent),
-          });
-          if (p.terminal) paneOf.set(p.terminal, sn.key);
-          edges.push([sk, sn.key, "contain"]);
-        }
-        for (const [a, b, k] of shape.edges) edges.push([a, b, k]);
+    return withRenderSnapshot(() => {
+      const nodes = new Map(), edges = [];
+      const add = (n) => { nodes.set(n.key, n); return n; };
+      const ps = panes(), sp = spaces();
+      const h = normHidden(shared("ob.hidden") ?? getHidden());
+      const tmap = terminalsByAddress();
+      const dis = getDismissed();
+      for (const m of machines()) {
+        if (isMachineHidden(h, m.name ?? null)) continue;
+        const k = `m:${m.name ?? "local"}`;
+        add({ key: k, kind: "m", label: machineLabel(m.name ?? null), machine: m.name ?? null, down: m.layout === "unavailable" });
       }
-    }
-    // Sub-agents hang off their parent session: its pane, or an unplaced hc child (shape.js placeSubs); without one, off
-    // their machine. A sub-agent: live is the feed's (or the local record's) say so; extra.feedAt is the feed's `at` when
-    // the feed is its source.
-    const subs = [];
-    const sub = (key, kind, label, status, live, parentAddr, machine, extra) =>
-      subs.push({ key, parentAddr, machine, node: { key, kind, label, status, live, ...extra } });
-    const f = feed();
-    const { runs, agents: subAgents } = allSubagents();
-    for (const r of runs) sub(`r:${r.key}`, "r", `${runTitle(r)} · ${r.short}`, r.state, r.live, r.parent, r.machine, r.pending ? { run: r } : { run: r, feedAt: f?.at });
-    for (const c of subAgents) sub(`c:${c.key}`, "c", c.desc || c.type || c.id, c.live ? (c.state === "blocked" ? "blocked" : "working") : "ok", c.live, c.parent, c.machine, { subagent: c, feedAt: c.updatedAt != null ? f?.at : undefined });
-    for (const k of hcChildren(null)) {
-      // An hc child is active by its effective status (working, blocked, or active scheduled tasks); no status, idle, or done is not.
-      const rawSt = typeof k.status === "string" ? k.status : k.status?.state ?? null;
-      const st = effectiveStatus(rawSt, k.address, tmap);
-      sub(`h:${k.address}`, "h", k.name || liveTitleOf(k) || k.address, st, activeStatus(st) != null, k.parent, machineOf(k.address), { address: k.address });
-    }
-    // A sub-agent is drawn when its parent is: a machine in the graph, or a sub-agent that is drawn.
-    const placed = placeSubs(subs, paneOf), drawn = new Set();
-    for (let grew = true; grew;) {
-      grew = false;
-      for (const s of placed) if (!drawn.has(s.key) && (nodes.has(s.parent) || drawn.has(s.parent))) { drawn.add(s.key); grew = true; }
-    }
-    for (const s of placed) {
-      if (!drawn.has(s.key)) continue;
-      add({ ...s.node, parent: s.parent });
-      edges.push([s.parent, s.key, s.edge]);
-    }
-    // Notes and artifacts the agents touched: a link from each agent node that is in the graph (a terminal's pane, a sub-agent).
-    const touched = touchShape(f?.touches ?? {}, {
-      vault: this.vault, home: this.homeDir, notes: touchOn(this.touchOn, this.mode, "notes"),
-      artifacts: touchOn(this.touchOn, this.mode, "artifacts"),
-      resolve: (k) => (k.startsWith("term:") ? paneOf.get(k.slice(5)) ?? null : nodes.has(k) ? k : null),
+      if (!nodes.has("m:local") && !isMachineHidden(h, null)) add({ key: "m:local", kind: "m", label: machineLabel(null), machine: null });
+      const paneOf = new Map();
+      // Foreground: a main agent (its terminal is in a pane of a tab), kit/agents.js.
+      const main = new Map(mainAgents(agents(), placedTerminals(ps)).map((a) => [a.address, a]));
+      for (const s of sp) {
+        if (isMachineHidden(h, s.machine ?? null) || isSpaceHidden(h, s)) continue;
+        const visibleTabs = (s.tabs ?? []).filter((tab) => !isTabHidden(h, tab, s));
+        if ((s.tabs ?? []).length > 0 && visibleTabs.length === 0) continue;
+        const mk = `m:${s.machine ?? "local"}`;
+        if (!nodes.has(mk)) add({ key: mk, kind: "m", label: machineLabel(s.machine), machine: s.machine });
+        const sk = `s:${s.id}`;
+        add({ key: sk, kind: "s", label: s.name, parent: mk, status: spaceAttention(s, ps, tmap, dis), space: s });
+        edges.push([mk, sk, "contain"]);
+        for (const tab of visibleTabs) {
+          // No tab node: each pane is a node under its space, and the panes of one tab are joined by sibling links (shape.js).
+          // Respect manual pane.name first; for a single-pane tab, respect manual tab rename via tabLabel; otherwise use paneLabelOf without tabName suppression.
+          const mine = ps.filter((x) => x.tab === tab.id);
+          const shape = paneShape(tab.id, mine.map((p) => ({
+            pane: p.pane,
+            label: p.name?.trim() ? paneLabelOf(p) : (mine.length === 1 ? tabLabel(tab, ps) : paneLabelOf(p)),
+          })));
+          for (const sn of shape.nodes) {
+            const p = mine.find((x) => x.pane === sn.pane);
+            // A foreground pane takes its agent's status rolled up with any live sub-agents/child terminals.
+            const agent = p?.terminal ? main.get(p.terminal) : undefined;
+            const rawStatus = agent ? agent.status : p.status;
+            const status = p?.terminal ? effectiveStatus(rawStatus, p.terminal, tmap) : rawStatus;
+            add({
+              key: sn.key, kind: "p", label: sn.label, parent: sk,
+              status, space: s, tab, pane: p, program: p.program, address: p.terminal,
+              foreground: Boolean(agent),
+            });
+            if (p.terminal) paneOf.set(p.terminal, sn.key);
+            edges.push([sk, sn.key, "contain"]);
+          }
+          for (const [a, b, k] of shape.edges) edges.push([a, b, k]);
+        }
+      }
+      // Sub-agents hang off their parent session: its pane, or an unplaced hc child (shape.js placeSubs); without one, off
+      // their machine. A sub-agent: live is the feed's (or the local record's) say so; extra.feedAt is the feed's `at` when
+      // the feed is its source.
+      const subs = [];
+      const sub = (key, kind, label, status, live, parentAddr, machine, extra) =>
+        subs.push({ key, parentAddr, machine, node: { key, kind, label, status, live, ...extra } });
+      const f = feed();
+      const { runs, agents: subAgents } = allSubagents();
+      for (const r of runs) sub(`r:${r.key}`, "r", `${runTitle(r)} · ${r.short}`, r.state, r.live, r.parent, r.machine, r.pending ? { run: r } : { run: r, feedAt: f?.at });
+      for (const c of subAgents) sub(`c:${c.key}`, "c", c.desc || c.type || c.id, c.live ? (c.state === "blocked" ? "blocked" : "working") : "ok", c.live, c.parent, c.machine, { subagent: c, feedAt: c.updatedAt != null ? f?.at : undefined });
+      for (const k of hcChildren(null)) {
+        // An hc child is active by its effective status (working, blocked, or active scheduled tasks); no status, idle, or done is not.
+        const rawSt = typeof k.status === "string" ? k.status : k.status?.state ?? null;
+        const st = effectiveStatus(rawSt, k.address, tmap);
+        sub(`h:${k.address}`, "h", k.name || liveTitleOf(k) || k.address, st, activeStatus(st) != null, k.parent, machineOf(k.address), { address: k.address });
+      }
+      // A sub-agent is drawn when its parent is: a machine in the graph, or a sub-agent that is drawn.
+      const placed = placeSubs(subs, paneOf), drawn = new Set();
+      for (let grew = true; grew;) {
+        grew = false;
+        for (const s of placed) if (!drawn.has(s.key) && (nodes.has(s.parent) || drawn.has(s.parent))) { drawn.add(s.key); grew = true; }
+      }
+      for (const s of placed) {
+        if (!drawn.has(s.key)) continue;
+        add({ ...s.node, parent: s.parent });
+        edges.push([s.parent, s.key, s.edge]);
+      }
+      // Notes and artifacts the agents touched: a link from each agent node that is in the graph (a terminal's pane, a sub-agent).
+      const touched = touchShape(f?.touches ?? {}, {
+        vault: this.vault, home: this.homeDir, notes: touchOn(this.touchOn, this.mode, "notes"),
+        artifacts: touchOn(this.touchOn, this.mode, "artifacts"),
+        resolve: (k) => (k.startsWith("term:") ? paneOf.get(k.slice(5)) ?? null : nodes.has(k) ? k : null),
+      });
+      for (const n of touched.nodes) add(n);
+      for (const e of touched.edges) edges.push(e);
+      // On a thin client where remote machines exist and local has no spaces or agents, omit the empty m:local dot.
+      if (nodes.has("m:local") && [...nodes.values()].some((n) => n.kind === "m" && n.machine != null)
+          && !edges.some(([a, b]) => a === "m:local" || b === "m:local")) {
+        nodes.delete("m:local");
+      }
+      return { nodes, edges };
     });
-    for (const n of touched.nodes) add(n);
-    for (const e of touched.edges) edges.push(e);
-    // On a thin client where remote machines exist and local has no spaces or agents, omit the empty m:local dot.
-    if (nodes.has("m:local") && [...nodes.values()].some((n) => n.kind === "m" && n.machine != null)
-        && !edges.some(([a, b]) => a === "m:local" || b === "m:local")) {
-      nodes.delete("m:local");
-    }
-    return { nodes, edges };
   }
 
   // The focus (Quartz's "current page"): the inspected session, else the focused pane, else none.

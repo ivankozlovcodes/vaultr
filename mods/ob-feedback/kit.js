@@ -145,10 +145,149 @@ export function pruneDismissedNow(current) {
   return Object.keys(next).length === Object.keys(cur).length ? cur : updateDismissed(next);
 }
 
-// terminals() by address: a dismissal stamp reads the terminal's status_ms and turn.
-export function terminalsByAddress(ts = terminals()) {
+// Per-render synchronous snapshot (cleared in finally, never persists across renders):
+// shares one read of ob.subagents, terminals(), agents(), panes(), spaces(), home(), and O(1) lookup maps.
+let _frame = null;
+const TERM_CHILDREN = new WeakMap();
+
+export function renderFrame() {
+  return _frame;
+}
+
+export function withRenderSnapshot(fn) {
+  if (_frame) return fn(_frame);
+  let feedLoaded = false;
+  let feedVal = null;
+  let tsLoaded = false;
+  let tsVal = null;
+  let agLoaded = false;
+  let agVal = null;
+  let psLoaded = false;
+  let psVal = null;
+  let spLoaded = false;
+  let spVal = null;
+  let homeLoaded = false;
+  let homeVal = "";
+  const psByTabCache = new WeakMap();
+
+  const frame = {
+    feed() {
+      if (!feedLoaded) {
+        feedLoaded = true;
+        const f = shared("ob.subagents");
+        feedVal = f && f.v === 2 ? f : null;
+      }
+      return feedVal;
+    },
+    terminals() {
+      if (!tsLoaded) { tsLoaded = true; tsVal = terminals() ?? []; }
+      return tsVal;
+    },
+    seedTerminals(ts, m) {
+      if (!tsLoaded && Array.isArray(ts)) { tsLoaded = true; tsVal = ts; }
+      if (!frame._tmap && m) frame._tmap = m;
+    },
+    _tmap: null,
+    tmap() {
+      if (!frame._tmap) frame._tmap = buildTerminalsByAddress(frame.terminals());
+      return frame._tmap;
+    },
+    _liveRecords: null,
+    liveRecords() {
+      if (!frame._liveRecords) {
+        const out = new Map();
+        for (const t of frame.terminals()) {
+          const r = t?.records;
+          if (r && typeof r === "object" && Object.keys(r).length) out.set(t.address, r);
+        }
+        frame._liveRecords = out;
+      }
+      return frame._liveRecords;
+    },
+    agents() {
+      if (!agLoaded) { agLoaded = true; agVal = agents() ?? []; }
+      return agVal;
+    },
+    panes() {
+      if (!psLoaded) { psLoaded = true; psVal = panes() ?? []; }
+      return psVal;
+    },
+    spaces() {
+      if (!spLoaded) { spLoaded = true; spVal = spaces() ?? []; }
+      return spVal;
+    },
+    home() {
+      if (!homeLoaded) { homeLoaded = true; homeVal = home(); }
+      return homeVal;
+    },
+    panesByTab(ps) {
+      if (!ps || !Array.isArray(ps)) return null;
+      let byTab = psByTabCache.get(ps);
+      if (!byTab) {
+        byTab = new Map();
+        for (const p of ps) {
+          if (!p?.tab) continue;
+          let list = byTab.get(p.tab);
+          if (!list) { list = []; byTab.set(p.tab, list); }
+          list.push(p);
+        }
+        psByTabCache.set(ps, byTab);
+      }
+      return byTab;
+    },
+    eff: new Map(),
+    obc: {
+      byInputs: new WeakMap(),
+      sessions: new Map(),
+      placed: new Map(),
+    },
+  };
+
+  _frame = frame;
+  try {
+    return provider.withSnapshot(() => fn(frame), frame.feed());
+  } finally {
+    _frame = null;
+  }
+}
+
+function panesForTab(ps, tabId) {
+  if (!ps || !tabId) return [];
+  if (_frame && Array.isArray(ps)) return _frame.panesByTab(ps)?.get(tabId) ?? [];
+  return ps.filter((p) => p.tab === tabId);
+}
+
+function buildTerminalsByAddress(ts) {
   const m = new Map();
-  for (const t of ts ?? []) if (t?.address) m.set(t.address, t);
+  const byParent = new Map();
+  for (const t of ts ?? []) {
+    if (!t?.address) continue;
+    m.set(t.address, t);
+    if (!t.state || t.state === "live") {
+      const p = parentAddrOf(t);
+      if (p) {
+        let list = byParent.get(p);
+        if (!list) { list = []; byParent.set(p, list); }
+        list.push(t);
+      }
+    }
+  }
+  TERM_CHILDREN.set(m, byParent);
+  return m;
+}
+
+// terminals() by address: a dismissal stamp reads the terminal's status_ms and turn.
+export function terminalsByAddress(ts) {
+  if (ts === undefined) {
+    if (_frame) return _frame.tmap();
+    return buildTerminalsByAddress(terminals());
+  }
+  if (_frame && _frame._tmap && ts === _frame._tsRef) return _frame._tmap;
+  const m = buildTerminalsByAddress(ts);
+  if (_frame && !_frame._tmap) {
+    _frame.seedTerminals(ts, m);
+    _frame._tsRef = ts;
+  }
   return m;
 }
 
@@ -224,6 +363,27 @@ export function worst(list) { return list.reduce((m, s) => ((RANK[normStatus(s)]
 // Live hc child/descendant terminals spawned from `addr` (breadth-first, cycle-safe).
 function liveDescendants(addr, map) {
   if (!addr || !map?.size) return null;
+  const byParent = TERM_CHILDREN.get(map);
+  if (byParent) {
+    const first = byParent.get(addr);
+    if (!first?.length) return null;
+    const out = [];
+    const seen = new Set([addr]);
+    const queue = [addr];
+    while (queue.length) {
+      const cur = queue.shift();
+      const kids = byParent.get(cur);
+      if (!kids) continue;
+      for (const t of kids) {
+        if (!t?.address || seen.has(t.address)) continue;
+        if (t.state && t.state !== "live") continue;
+        seen.add(t.address);
+        out.push(t);
+        queue.push(t.address);
+      }
+    }
+    return out.length ? out : null;
+  }
   const out = [];
   const seen = new Set([addr]);
   const queue = [addr];
@@ -246,15 +406,21 @@ function liveDescendants(addr, map) {
 // live provider sub-agent, live hc child terminal, or active scheduled task says so.
 export function effectiveStatus(raw, addr, tmap = null) {
   if (!addr) return raw ?? null;
-  const map = tmap ?? terminalsByAddress();
+  const map = tmap ?? (_frame ? _frame.tmap() : terminalsByAddress());
+  const canMemo = Boolean(_frame && (tmap == null || map === _frame._tmap));
+  const cacheKey = canMemo ? `${addr}\u0000${raw ?? ""}` : null;
+  if (canMemo && _frame.eff.has(cacheKey)) return _frame.eff.get(cacheKey);
   const term = map.get(addr) ?? null;
   const subs = provider.subagents({ parent: addr });
-  const kids = liveDescendants(addr, map)?.map((k) => {
+  const desc = liveDescendants(addr, map);
+  const kids = desc ? desc.map((k) => {
     const ks = provider.session(k.address)?.scheduled ?? 0;
     return ks > 0 ? { ...k, scheduled: ks } : k;
-  }) ?? null;
+  }) : null;
   const scheduled = provider.session(addr)?.scheduled ?? 0;
-  return effectiveTermStatus(raw ?? null, term, subs, normStatus, kids, scheduled);
+  const out = effectiveTermStatus(raw ?? null, term, subs, normStatus, kids, scheduled);
+  if (canMemo) _frame.eff.set(cacheKey, out);
+  return out;
 }
 export function agentAttention(a, tmap = null, dis = null) {
   if (!a) return null;
@@ -269,24 +435,48 @@ export function paneAttention(p, tmap = null, dis = null) {
 }
 // A tab's or space's status for attention: Herdr's own, unless one of its panes has a dismissed report or a live
 // sub-agent record raising its status; then the worst of its panes' attention statuses.
-const hasAttentionOverride = (mine, tmap, dis) => mine.some((p) => {
-  if (!p.terminal) return false;
-  const term = tmap?.get(p.terminal);
-  const eff = effectiveStatus(p.status ?? null, p.terminal, tmap);
-  return eff !== (p.status ?? null) || Boolean(dis && isDismissed(dis, p.terminal, eff, term));
-});
+function tabAttentionDetail(tab, ps, tmap, dis) {
+  const mine = panesForTab(ps, tab.id);
+  let override = false;
+  let best = null;
+  let bestRank = -1;
+  for (const p of mine) {
+    let st;
+    if (!p.terminal) {
+      st = p.status ?? null;
+    } else {
+      const term = tmap?.get(p.terminal);
+      const eff = effectiveStatus(p.status ?? null, p.terminal, tmap);
+      const dismissed = Boolean(dis && isDismissed(dis, p.terminal, eff, term));
+      if (eff !== (p.status ?? null) || dismissed) override = true;
+      st = dismissed ? "idle" : eff;
+    }
+    if (st) {
+      const r = RANK[normStatus(st)] ?? -1;
+      if (r > bestRank) { bestRank = r; best = st; }
+    }
+  }
+  return { override, status: override ? best : (tab.status ?? null) };
+}
 export function tabAttention(tab, ps, tmap = null, dis = null) {
   if (!tab) return null;
-  const mine = (ps ?? []).filter((p) => p.tab === tab.id);
-  if (!hasAttentionOverride(mine, tmap, dis)) return tab.status ?? null;
-  return worst(mine.map((p) => paneAttention(p, tmap, dis)).filter(Boolean));
+  return tabAttentionDetail(tab, ps, tmap, dis).status;
 }
 export function spaceAttention(space, ps, tmap = null, dis = null) {
   if (!space) return null;
   const tabs = space.tabs ?? [];
-  const ids = new Set(tabs.map((tb) => tb.id));
-  if (!hasAttentionOverride((ps ?? []).filter((p) => ids.has(p.tab)), tmap, dis)) return space.status ?? null;
-  return worst(tabs.map((tb) => tabAttention(tb, ps, tmap, dis)).filter(Boolean));
+  let override = false;
+  let best = null;
+  let bestRank = -1;
+  for (const tb of tabs) {
+    const d = tabAttentionDetail(tb, ps, tmap, dis);
+    if (d.override) override = true;
+    if (d.status) {
+      const r = RANK[normStatus(d.status)] ?? -1;
+      if (r > bestRank) { bestRank = r; best = d.status; }
+    }
+  }
+  return override ? best : (space.status ?? null);
 }
 
 // The status mark (12px box): working = spinning ring, blocked = solid dot that pulses,
@@ -565,7 +755,7 @@ export function fmtCost(usd) {
 }
 export function tilde(path) {
   if (!path) return "";
-  const h = home();
+  const h = _frame ? _frame.home() : home();
   return path === h ? "~" : path.startsWith(h + "/") ? "~" + path.slice(h.length) : path;
 }
 export const base = (p) => String(p ?? "").replace(/\/+$/, "").split("/").pop();
@@ -741,14 +931,16 @@ export function paneName(p) {
 // A tab's display name: manual tab rename if named (and not just the program name), else its lead pane's name.
 export function tabLabel(tab, ps) {
   if (!tab) return "";
-  const mine = ps.filter((p) => p.tab === tab.id);
+  const mine = panesForTab(ps, tab.id);
   const lead = mine.find((p) => p.program?.agent) ?? mine.find((p) => p.focused) ?? mine[0];
   if (!lead) return tab.name ?? "";
+  const sess = lead.terminal ? provider.session(lead.terminal) : null;
+  const named = sess?.title;
   return tabDisplayName(tab, lead, {
-    sessionTitle: lead.terminal ? sessionTitleOf(lead.terminal) : null,
-    hasSession: hasSessionOf(lead.terminal),
+    sessionTitle: typeof named === "string" && named.trim() ? named.trim() : null,
+    hasSession: Boolean(sess && (sess.session || sess.transcript)),
     folder: lead.cwd,
-    home: home(),
+    home: _frame ? _frame.home() : home(),
     panelName: lead.mod ? VIEWS[lead.mod]?.title ?? null : null,
   });
 }
@@ -771,19 +963,22 @@ export function liveTitleOf(t) {
 // A pane's label (kit/names.js paneLabel): an agent by its session title, a shell by its folder, a mod by its panel's
 // name. tabName: the tab's own name, so the pane does not repeat it.
 export function paneLabelOf(p, tabName = "") {
+  const sess = p?.terminal ? provider.session(p.terminal) : null;
+  const named = sess?.title;
   return paneLabel(p, {
-    sessionTitle: p?.terminal ? sessionTitleOf(p.terminal) : null, hasSession: hasSessionOf(p?.terminal),
-    folder: p?.cwd, home: home(),
+    sessionTitle: typeof named === "string" && named.trim() ? named.trim() : null,
+    hasSession: Boolean(sess && (sess.session || sess.transcript)),
+    folder: p?.cwd, home: _frame ? _frame.home() : home(),
     panelName: p?.mod ? VIEWS[p.mod]?.title ?? null : null, tabName,
   });
 }
 // The context the user is in: { space, tab, pane, terminal, machine } (objects, may be null).
 export function current() {
   const f = focused();
-  const sp = spaces();
+  const sp = _frame ? _frame.spaces() : spaces();
   const space = sp.find((s) => s.id === f?.space) ?? sp.find((s) => s.active) ?? null;
   const tab = space?.tabs.find((x) => x.id === f?.tab) ?? space?.tabs.find((x) => x.active) ?? null;
-  const pane = f?.pane ? panes().find((p) => p.pane === f.pane) ?? null : null;
+  const pane = f?.pane ? (_frame ? _frame.panes() : panes()).find((p) => p.pane === f.pane) ?? null : null;
   return { space, tab, pane, terminal: f?.terminal ?? null, machine: space?.machine ?? null, cwd: f?.cwd ?? pane?.cwd ?? null };
 }
 // Go to a terminal/pane/tab/space (and record nothing: ob-tabs records history from focus changes).
@@ -809,12 +1004,14 @@ export function toggleBookmark(item) {
 // Written only by mods/ob-feed/main.js. Readers use `provider` or these helpers, never raw buckets.
 // feed(): { v: 2, at, providers, machines: { [name|"local"]: { ok, at, error, ms } }, runs, subagents, terms, touches, scriptError } or null.
 export function feed() {
+  if (_frame) return _frame.feed();
   const f = shared("ob.subagents");
   return f && f.v === 2 ? f : null;
 }
 export const provider = makeProvider({ feed, exec, readTextFile, appHome });
 // Live sub-agent ids per parent address, from herdr itself (no polling): terminals()[].records.
 export function liveRecords() {
+  if (_frame) return _frame.liveRecords();
   const out = new Map();
   for (const t of terminals()) {
     const r = t.records;
@@ -846,31 +1043,33 @@ export function subagentsOf(address) {
 }
 // Counts for badges: { live, total, byParent: Map(address -> { live, total }) }.
 export function subagentCounts() {
-  const subs = provider.subagents();
-  const tmap = terminalsByAddress();
-  const byParent = new Map();
-  const bump = (p, live) => { if (!p) return; const c = byParent.get(p) ?? { live: 0, total: 0 }; c.total++; if (live) c.live++; byParent.set(p, c); };
-  const seen = new Set();
-  for (const x of subs) {
-    if (x.kind === "agent" && x.id) seen.add(`${x.parent}#${x.id}`);
-    const term = x.parent ? tmap.get(x.parent) : null;
-    const termLive = !term?.state || term.state === "live";
-    const rec = x.kind === "agent" && x.id ? term?.records?.[x.id] : null;
-    const rLive = rec ? isRecordLive(x.parent, x.id, rec, subs, normStatus, termLive) : false;
-    bump(x.parent, Boolean(x.live) || (!x.ended && rLive));
-  }
-  for (const [addr, recs] of liveRecords()) {
-    const term = tmap.get(addr);
-    const termLive = !term?.state || term.state === "live";
-    for (const [id, r] of Object.entries(recs)) {
-      if (/^subagents\/[0-9a-f]{12}(\.|$)/i.test(id)) continue;
-      if (!seen.has(`${addr}#${id}`)) {
-        const live = isRecordLive(addr, id, r, subs, normStatus, termLive);
-        if (live || (termLive && r?.state)) bump(addr, live);
+  return withRenderSnapshot(() => {
+    const subs = provider.subagents();
+    const tmap = terminalsByAddress();
+    const byParent = new Map();
+    const bump = (p, live) => { if (!p) return; const c = byParent.get(p) ?? { live: 0, total: 0 }; c.total++; if (live) c.live++; byParent.set(p, c); };
+    const seen = new Set();
+    for (const x of subs) {
+      if (x.kind === "agent" && x.id) seen.add(`${x.parent}#${x.id}`);
+      const term = x.parent ? tmap.get(x.parent) : null;
+      const termLive = !term?.state || term.state === "live";
+      const rec = x.kind === "agent" && x.id ? term?.records?.[x.id] : null;
+      const rLive = rec ? isRecordLive(x.parent, x.id, rec, subs, normStatus, termLive) : false;
+      bump(x.parent, Boolean(x.live) || (!x.ended && rLive));
+    }
+    for (const [addr, recs] of liveRecords()) {
+      const term = tmap.get(addr);
+      const termLive = !term?.state || term.state === "live";
+      for (const [id, r] of Object.entries(recs)) {
+        if (/^subagents\/[0-9a-f]{12}(\.|$)/i.test(id)) continue;
+        if (!seen.has(`${addr}#${id}`)) {
+          const live = isRecordLive(addr, id, r, subs, normStatus, termLive);
+          if (live || (termLive && r?.state)) bump(addr, live);
+        }
       }
     }
-  }
-  let live = 0, total = 0;
-  for (const c of byParent.values()) { live += c.live; total += c.total; }
-  return { live, total, byParent };
+    let live = 0, total = 0;
+    for (const c of byParent.values()) { live += c.live; total += c.total; }
+    return { live, total, byParent };
+  });
 }

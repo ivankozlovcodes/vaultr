@@ -17,7 +17,7 @@ import {
   S, alpha, icon, programIcon, iconButton, badge, treeRow, emptyState, inputFrame, openMenu, statusMark,
   effectiveStatus, terminalsByAddress,
   takeFocus, tabLabel, paneLabelOf, machineOf, machineLabel, current, provider, matchQuery,
-  splitCmd, lsGet, lsSet, locateCommand,
+  splitCmd, lsGet, lsSet, locateCommand, withRenderSnapshot,
 } from "./kit.js";
 import { txStatus, latestOnly } from "./transcripts.js";
 
@@ -349,10 +349,11 @@ export default class Search extends View {
     }
     return rows;
   }
-  groupEl(g, t, tmap = null) {
+  groupEl(g, t, tmap = null, ps = panes()) {
     const open = !this.folded.has(g.addr);
     const machine = machineOf(g.addr);
     const st = g.addr ? effectiveStatus(g.pane.status, g.addr, tmap) : g.pane.status;
+    const tLabel = tabLabel(g.tab, ps);
     return treeRow({
       id: `grp-${g.addr}`, depth: 0, chevron: open,
       onToggle: (_e, cx) => { open ? this.folded.add(g.addr) : this.folded.delete(g.addr); cx.notify(); },
@@ -360,7 +361,7 @@ export default class Search extends View {
       after: machine && this.w >= 240 ? [div().flex_none().text_size(10.5).text_color(t.dim).child(machine)] : [],
       right: [statusMark(st && st !== "idle" ? st : null), badge(String(g.count), "accent")],
       onClick: (_e, cx) => { this.reveal(g); cx.notify(); },
-    }).tooltip(`${machineLabel(machine)} · ${g.space.name} / ${tabLabel(g.tab, panes())} / ${paneLabelOf(g.pane, tabLabel(g.tab, panes()))}`);
+    }).tooltip(`${machineLabel(machine)} · ${g.space.name} / ${tLabel} / ${paneLabelOf(g.pane, tLabel)}`);
   }
 
   optToggle(id, text, on, tip, cmd) {
@@ -372,87 +373,90 @@ export default class Search extends View {
   }
 
   render(cx) {
-    const t = theme();
-    takeFocus(this, cx, props()?.slot ?? "ob-search", null, (cx, intent) => {
-      this.input.focus();
-      if (intent?.startsWith("q:")) { this.input.set_value(intent.slice(2)); this.search(cx, true); }
+    return withRenderSnapshot(() => {
+      const t = theme();
+      takeFocus(this, cx, props()?.slot ?? "ob-search", null, (cx, intent) => {
+        this.input.focus();
+        if (intent?.startsWith("q:")) { this.input.set_value(intent.slice(2)); this.search(cx, true); }
+      });
+      const scope = SCOPES.find(([id]) => id === this.opts.scope) ?? SCOPES[0];
+      const busy = this.pending.size > 0;
+      const sessions = this.results.length, total = this.results.reduce((n, g) => n + g.count, 0);
+      const rows = [];
+      this.rowIndex = new Map();
+      const hits = [];
+      const ps = this.results.length ? panes() : [];
+      const tmap = this.results.length ? terminalsByAddress(terminals()) : null;
+      for (const g of this.results) {
+        rows.push(this.groupEl(g, t, tmap, ps));
+        if (this.folded.has(g.addr)) continue;
+        const shown = this.expanded.has(g.addr) ? g.hits : g.hits.slice(0, SHOW);
+        for (const line of shown) {
+          this.rowIndex.set(`${g.addr}#${line.idx}`, rows.length);
+          rows.push(this.lineEl(g, line, hits.length, t));
+          hits.push(line);
+        }
+        const more = g.hits.length - shown.length + (g.count - g.hits.length);
+        if (more > 0 && !this.expanded.has(g.addr)) {
+          rows.push(h_flex().id(`more-${g.addr}`).h(S.rowSm).flex_none().pl(S.pad + S.indent + 4).items_center().rounded(S.radius)
+            .text_size(S.textXs).text_color(t.dim).cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.muted))
+            .on_click((_e, cx) => { this.expanded.add(g.addr); cx.notify(); })
+            .child(`+ ${more} more`));
+        } else if (g.count > g.hits.length && this.expanded.has(g.addr)) {
+          rows.push(div().h(S.rowSm).flex_none().pl(S.pad + S.indent + 4).flex().items_center().text_size(S.textXs).text_color(t.dim)
+            .child(`${g.count - g.hits.length} more not listed`));
+        }
+      }
+      if (this.q && this.tx.status !== "idle" && !this.tx.none) rows.push(...this.txRows(t));
+      const summary = this.error ? null
+        : !this.q ? null
+        : busy ? `${total} result${total === 1 ? "" : "s"} so far`
+        : `${total} result${total === 1 ? "" : "s"} in ${sessions} session${sessions === 1 ? "" : "s"}`;
+
+      let body;
+      if (this.error) body = v_flex().px(S.pad + 4).pt(8).gap(4).child(div().text_size(S.textSm).text_color(t.blocked).child("Invalid pattern"))
+        .child(div().text_size(S.textXs).text_color(t.dim).child(this.error));
+      else if (!this.q) {
+        body = v_flex().flex_1().min_h(0)
+          .when(this.recent.length > 0, (e) => e.child(v_flex().px(S.pad).pt(4).gap(6)
+            .child(h_flex().items_center().text_size(S.textXs).font_semibold().text_color(t.dim).child("RECENT").child(div().flex_1())
+              .child(div().id("recent-clear").px(4).rounded(3).font_normal().cursor_pointer().hover((s) => s.text_color(t.foreground)).on_click((_e, cx) => { this.command("clear-recent", cx); cx.notify(); }).child("Clear")))
+            .child(h_flex().flex_wrap().gap(4).children(this.recent.map((q, i) => h_flex().id(`recent-${i}`).h(22).max_w(220).px(8).rounded(11)
+              .items_center().bg(t.raised).text_size(S.textSm).text_color(t.muted).cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground))
+              .on_click((_e, cx) => { this.input.set_value(q); this.search(cx, true); cx.notify(); })
+              .child(div().truncate().child(q)))))))
+          .child(emptyState({ icon: "search", title: "Search all sessions", body: "Finds text in the screen and history of every terminal in your spaces, on every machine, and in the transcripts of agent sessions on this computer. Terms are fuzzy: every word must match. Press Enter to search." }));
+      } else if (!rows.length) {
+        body = busy ? v_flex().flex_1().items_center().justify_center().gap(8).child(statusMark("working", 16)).child(div().text_size(S.textSm).text_color(t.dim).child("Reading terminals…"))
+          : emptyState({ icon: "search", title: "No matches", body: `No terminal in ${scope[1].toLowerCase()} shows “${this.q}”, and no transcript on this computer has it.` });
+      } else {
+        body = div().relative().flex_1().min_h(0)
+          .child(v_flex().id("list").size_full().px(4).pb(12).overflow_y_scroll().track_scroll(this.scroll).children(rows))
+          .child(Scrollbar.vertical("list").absolute().inset_0());
+      }
+
+      return v_flex().id("root").track_focus(this.handle).size_full().min_h(0).bg(t.chrome).text_size(S.text)
+        .on_size_change((s, cx) => { const w = s.width / (settings().zoom ?? 1); if (Math.abs(w - this.w) > 1) { this.w = w; cx.notify(); } })
+        .on_key_down((e, cx) => this.key(e, cx))
+        .child(h_flex().flex_none().pt(8).pb(4).child(inputFrame("q", Input.new(this.input).h_full().text_size(S.textSm).text_color(t.foreground), {
+          focused: this.inputFocused,
+          right: [
+            ...(this.input.value() ? [iconButton({ id: "q-clear", icon: "x", size: 18, iconSize: S.iconXs, tip: "Clear", onClick: (_e, cx) => { this.input.set_value(""); this.search(cx, false, true); this.input.focus(); cx.notify(); } })] : []),
+            this.optToggle("opt-case", "Aa", this.opts.case, "Match case", "case:toggle"),
+            this.optToggle("opt-regex", ".*", this.opts.regex, "Use regular expression", "regex:toggle"),
+          ],
+        }).flex_1()))
+        .child(h_flex().h(26).flex_none().px(S.pad).gap(6).items_center().text_size(S.textXs).text_color(t.dim)
+          .child(h_flex().id("scope").h(20).px(5).gap(4).flex_none().items_center().rounded(S.radius).cursor_pointer()
+            .hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip("Where to search")
+            .on_click(() => openMenu(SCOPES.map(([id, label, ic]) => ({ label, icon: ic, checked: id === this.opts.scope, command: `ob-search.scope:${id}` })), { width: 200, title: "Search in" }))
+            .child(icon(scope[2], S.iconXs)).child(scope[1]).child(icon("chevron-down", 10)))
+          .child(div().flex_1().min_w(0).truncate().text_right().child(summary ?? ""))
+          .when(busy, (e) => e.child(h_flex().flex_none().gap(4).items_center().tooltip(`Reading: ${[...this.pending.keys()].join(", ")}`)
+            .child(statusMark("working", S.iconXs)).when(this.w >= 240, (x) => x.child(div().max_w(90).truncate().child(`${[...this.pending.keys()].join(", ")}…`)))))
+          .when(Boolean(this.q) && !busy && !this.error, (e) => e.child(iconButton({ id: "rescan", icon: "refresh", size: 20, iconSize: S.iconXs, tip: "Read the terminals again", onClick: (_e, cx) => { this.command("rescan", cx); cx.notify(); } }))))
+        .child(body);
     });
-    const scope = SCOPES.find(([id]) => id === this.opts.scope) ?? SCOPES[0];
-    const busy = this.pending.size > 0;
-    const sessions = this.results.length, total = this.results.reduce((n, g) => n + g.count, 0);
-    const rows = [];
-    this.rowIndex = new Map();
-    const hits = [];
-    const tmap = this.results.length ? terminalsByAddress(terminals()) : null;
-    for (const g of this.results) {
-      rows.push(this.groupEl(g, t, tmap));
-      if (this.folded.has(g.addr)) continue;
-      const shown = this.expanded.has(g.addr) ? g.hits : g.hits.slice(0, SHOW);
-      for (const line of shown) {
-        this.rowIndex.set(`${g.addr}#${line.idx}`, rows.length);
-        rows.push(this.lineEl(g, line, hits.length, t));
-        hits.push(line);
-      }
-      const more = g.hits.length - shown.length + (g.count - g.hits.length);
-      if (more > 0 && !this.expanded.has(g.addr)) {
-        rows.push(h_flex().id(`more-${g.addr}`).h(S.rowSm).flex_none().pl(S.pad + S.indent + 4).items_center().rounded(S.radius)
-          .text_size(S.textXs).text_color(t.dim).cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.muted))
-          .on_click((_e, cx) => { this.expanded.add(g.addr); cx.notify(); })
-          .child(`+ ${more} more`));
-      } else if (g.count > g.hits.length && this.expanded.has(g.addr)) {
-        rows.push(div().h(S.rowSm).flex_none().pl(S.pad + S.indent + 4).flex().items_center().text_size(S.textXs).text_color(t.dim)
-          .child(`${g.count - g.hits.length} more not listed`));
-      }
-    }
-    if (this.q && this.tx.status !== "idle" && !this.tx.none) rows.push(...this.txRows(t));
-    const summary = this.error ? null
-      : !this.q ? null
-      : busy ? `${total} result${total === 1 ? "" : "s"} so far`
-      : `${total} result${total === 1 ? "" : "s"} in ${sessions} session${sessions === 1 ? "" : "s"}`;
-
-    let body;
-    if (this.error) body = v_flex().px(S.pad + 4).pt(8).gap(4).child(div().text_size(S.textSm).text_color(t.blocked).child("Invalid pattern"))
-      .child(div().text_size(S.textXs).text_color(t.dim).child(this.error));
-    else if (!this.q) {
-      body = v_flex().flex_1().min_h(0)
-        .when(this.recent.length > 0, (e) => e.child(v_flex().px(S.pad).pt(4).gap(6)
-          .child(h_flex().items_center().text_size(S.textXs).font_semibold().text_color(t.dim).child("RECENT").child(div().flex_1())
-            .child(div().id("recent-clear").px(4).rounded(3).font_normal().cursor_pointer().hover((s) => s.text_color(t.foreground)).on_click((_e, cx) => { this.command("clear-recent", cx); cx.notify(); }).child("Clear")))
-          .child(h_flex().flex_wrap().gap(4).children(this.recent.map((q, i) => h_flex().id(`recent-${i}`).h(22).max_w(220).px(8).rounded(11)
-            .items_center().bg(t.raised).text_size(S.textSm).text_color(t.muted).cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground))
-            .on_click((_e, cx) => { this.input.set_value(q); this.search(cx, true); cx.notify(); })
-            .child(div().truncate().child(q)))))))
-        .child(emptyState({ icon: "search", title: "Search all sessions", body: "Finds text in the screen and history of every terminal in your spaces, on every machine, and in the transcripts of agent sessions on this computer. Terms are fuzzy: every word must match. Press Enter to search." }));
-    } else if (!rows.length) {
-      body = busy ? v_flex().flex_1().items_center().justify_center().gap(8).child(statusMark("working", 16)).child(div().text_size(S.textSm).text_color(t.dim).child("Reading terminals…"))
-        : emptyState({ icon: "search", title: "No matches", body: `No terminal in ${scope[1].toLowerCase()} shows “${this.q}”, and no transcript on this computer has it.` });
-    } else {
-      body = div().relative().flex_1().min_h(0)
-        .child(v_flex().id("list").size_full().px(4).pb(12).overflow_y_scroll().track_scroll(this.scroll).children(rows))
-        .child(Scrollbar.vertical("list").absolute().inset_0());
-    }
-
-    return v_flex().id("root").track_focus(this.handle).size_full().min_h(0).bg(t.chrome).text_size(S.text)
-      .on_size_change((s, cx) => { const w = s.width / (settings().zoom ?? 1); if (Math.abs(w - this.w) > 1) { this.w = w; cx.notify(); } })
-      .on_key_down((e, cx) => this.key(e, cx))
-      .child(h_flex().flex_none().pt(8).pb(4).child(inputFrame("q", Input.new(this.input).h_full().text_size(S.textSm).text_color(t.foreground), {
-        focused: this.inputFocused,
-        right: [
-          ...(this.input.value() ? [iconButton({ id: "q-clear", icon: "x", size: 18, iconSize: S.iconXs, tip: "Clear", onClick: (_e, cx) => { this.input.set_value(""); this.search(cx, false, true); this.input.focus(); cx.notify(); } })] : []),
-          this.optToggle("opt-case", "Aa", this.opts.case, "Match case", "case:toggle"),
-          this.optToggle("opt-regex", ".*", this.opts.regex, "Use regular expression", "regex:toggle"),
-        ],
-      }).flex_1()))
-      .child(h_flex().h(26).flex_none().px(S.pad).gap(6).items_center().text_size(S.textXs).text_color(t.dim)
-        .child(h_flex().id("scope").h(20).px(5).gap(4).flex_none().items_center().rounded(S.radius).cursor_pointer()
-          .hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip("Where to search")
-          .on_click(() => openMenu(SCOPES.map(([id, label, ic]) => ({ label, icon: ic, checked: id === this.opts.scope, command: `ob-search.scope:${id}` })), { width: 200, title: "Search in" }))
-          .child(icon(scope[2], S.iconXs)).child(scope[1]).child(icon("chevron-down", 10)))
-        .child(div().flex_1().min_w(0).truncate().text_right().child(summary ?? ""))
-        .when(busy, (e) => e.child(h_flex().flex_none().gap(4).items_center().tooltip(`Reading: ${[...this.pending.keys()].join(", ")}`)
-          .child(statusMark("working", S.iconXs)).when(this.w >= 240, (x) => x.child(div().max_w(90).truncate().child(`${[...this.pending.keys()].join(", ")}…`)))))
-        .when(Boolean(this.q) && !busy && !this.error, (e) => e.child(iconButton({ id: "rescan", icon: "refresh", size: 20, iconSize: S.iconXs, tip: "Read the terminals again", onClick: (_e, cx) => { this.command("rescan", cx); cx.notify(); } }))))
-      .child(body);
   }
 
   key(e, cx) {

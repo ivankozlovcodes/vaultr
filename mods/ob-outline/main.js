@@ -21,7 +21,8 @@ import { View, div } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle, Scrollbar } from "gpui-base";
 import { props, run, nextCommand, settings, exec, hc, machines, spaces, panes, layout, focused, terminals, notify } from "herdr";
 import {
-  S, tc, alpha, icon, iconButton, badge, statusMark, normStatus, effectiveStatus, sectionHeader, treeRow, emptyState, openMenu,
+  S, tc, alpha, icon, iconButton, badge, statusMark, normStatus, effectiveStatus, terminalsByAddress, withRenderSnapshot,
+  sectionHeader, treeRow, emptyState, openMenu,
   programIcon, feed, provider, machineLabel, machineOf, ago, dur, fmtTokens, fmtCost, takeFocus,
   isBookmarked, toggleBookmark, isShown, base, stop, feedLine, paneLabelOf, tabLabel, cleanTitle, liveTitleOf,
   sessionTitleOf, tilde,
@@ -290,18 +291,20 @@ class Panel {
 
   // Test hook (test/e2e): parent sessions and child terminals listed by Outline now.
   snapshot() {
-    const data = this.build();
-    const ps = panes(), sp = spaces();
-    const parents = [];
-    const seen = new Set();
-    for (const p of ps) {
-      if (!p?.terminal || seen.has(p.terminal)) continue;
-      seen.add(p.terminal);
-      const s = sessionOf(p.terminal, ps, sp);
-      if (s) parents.push({ address: p.terminal, label: s.label });
-    }
-    const children = data.kids.map((k) => ({ address: k.address, parent: data.parents.get(k.address) ?? null, label: this.childTitle(k) }));
-    return { scope: this.scope, liveOnly: this.liveOnly, parents, children };
+    return withRenderSnapshot((frame) => {
+      const data = this.build(frame);
+      const ps = data.ps, sp = data.sp, ts = data.ts;
+      const parents = [];
+      const seen = new Set();
+      for (const p of ps) {
+        if (!p?.terminal || seen.has(p.terminal)) continue;
+        seen.add(p.terminal);
+        const s = sessionOf(p.terminal, ps, sp, ts);
+        if (s) parents.push({ address: p.terminal, label: s.label });
+      }
+      const children = data.kids.map((k) => ({ address: k.address, parent: data.parents.get(k.address) ?? null, label: this.childTitle(k) }));
+      return { scope: this.scope, liveOnly: this.liveOnly, parents, children };
+    });
   }
 
   // Router intents (ob-tabs.open:ob-outline@<intent>).
@@ -368,16 +371,22 @@ class Panel {
   }
 
   // Items of one parent (or of "no parent" on a machine): runs, sub-agents, hc children.
-  build() {
+  build(frame = null) {
     const f = feed();
     const merged = this.allSubagents();
+    const runKeys = new Set(merged.runs.map((r) => r.key));
+    const agentKeys = new Set(merged.agents.map((c) => c.key));
     const runs = merged.runs.filter((r) => !this.liveOnly || r.live);
     const agents = merged.agents.filter((c) => !this.liveOnly || c.live);
-    const ts = terminals();
-    const allKids = listedTerminals(ts, panes());
+    const ts = frame ? frame.terminals() : terminals();
+    const ps = frame ? frame.panes() : panes();
+    const sp = frame ? frame.spaces() : spaces();
+    const ms = machines();
+    const tmap = frame ? frame.tmap() : terminalsByAddress(ts);
+    const allKids = listedTerminals(ts, ps);
     const parents = parentMap(ts);
     const kids = this.liveOnly ? keepLiveAncestors(allKids, { runs, agents }, (k) => this.kidActive(k), parents) : allKids;
-    return { f, runs, agents, kids, parents };
+    return { f, runs, agents, runKeys, agentKeys, kids, parents, ts, ps, sp, ms, tmap };
   }
 
   // ---------------------------------------------------------------- rendering pieces
@@ -597,12 +606,12 @@ class Panel {
     this.renderSubtree(t, rows, nestItems({ runs, agents, kids }), depth, rootAddr);
   }
 
-  toolbar(t, pinned) {
+  toolbar(t, pinned, ms = machines()) {
     const seg = (id, label, on, onClick) => h_flex().id(id).h(22).px(this.compact() ? 6 : 9).items_center().rounded(S.radius).cursor_pointer()
       .text_size(S.textXs).font_medium().text_color(on ? t.foreground : t.dim).when(on, (e) => e.bg(t.selected))
       .when(!on, (e) => e.hover((s) => s.bg(t.hover).text_color(t.muted)))
       .on_click((_e, cx) => { onClick(); this.persist(); cx.notify(); }).child(label);
-    const ms = machines().map((m) => m.name ?? null);
+    const mNames = ms.map((m) => m.name ?? null);
     return h_flex().id("tb").h(S.toolbar).flex_none().px(S.pad).gap(4).items_center()
       .child(h_flex().p(2).gap(2).rounded(S.radiusLg).bg(alpha(t.raised, 0.7)).border_1().border_color(t.border)
         .child(seg("seg-tab", this.compact() ? "Tab" : "This tab", this.scope === "tab", () => { this.scope = "tab"; }))
@@ -614,7 +623,7 @@ class Panel {
         onClick: () => openMenu([
           { label: "All machines", checked: this.machine == null, command: "ob-outline.machine:all" },
           { separator: true },
-          ...ms.map((m) => ({ label: machineLabel(m), icon: m ? "server" : "monitor", checked: this.machine === (m ?? "local"), command: `ob-outline.machine:${m ?? "local"}` })),
+          ...mNames.map((m) => ({ label: machineLabel(m), icon: m ? "server" : "monitor", checked: this.machine === (m ?? "local"), command: `ob-outline.machine:${m ?? "local"}` })),
         ], { width: 210, title: "Machines" }) }))
       .child(iconButton({ id: "refresh", icon: "refresh", tip: "Scan every machine now", onClick: () => run("ob-feed.refresh") }));
   }
@@ -640,7 +649,7 @@ class Panel {
   tabView(t, rows, data0) {
     const data = onMachine(data0, this.machine);
     const f = focused();
-    const sp = spaces(), ps = panes();
+    const sp = data0.sp ?? spaces(), ps = data0.ps ?? panes();
     const curSpace = sp.find((x) => x.id === f?.space) ?? sp.find((x) => x.active) ?? sp[0] ?? null;
     const curTab = curSpace?.tabs?.find((x) => x.id === f?.tab) ?? curSpace?.tabs?.find((x) => x.active) ?? curSpace?.tabs?.[0] ?? null;
     const tabPanes = curTab ? ps.filter((p) => p.tab === curTab.id) : [];
@@ -702,9 +711,10 @@ class Panel {
   allView(t, rows, data) {
     this.pinnedInTab = false;
     const f = data.f;
-    const order = [null, ...machines().map((m) => m.name ?? null).filter((m) => m !== null)];
+    const ms = data.ms ?? machines();
+    const order = [null, ...ms.map((m) => m.name ?? null).filter((m) => m !== null)];
     for (const k of Object.keys(f?.machines ?? {})) { const m = k === "local" ? null : k; if (!order.includes(m)) order.push(m); }
-    const ps = panes(), sp = spaces();
+    const ps = data.ps ?? panes(), sp = data.sp ?? spaces(), ts = data.ts ?? terminals();
     let shown = 0;
     for (const m of order) {
       const mk = m ?? "local";
@@ -713,7 +723,7 @@ class Panel {
       const agents = data.agents.filter((c) => (c.machine ?? null) === m);
       const kids = data.kids.filter((k) => machineOf(k.address) === m);
       const sessions = new Map();
-      const sess = (a) => { if (!sessions.has(a)) sessions.set(a, sessionOf(a, ps, sp)); return sessions.get(a); };
+      const sess = (a) => { if (!sessions.has(a)) sessions.set(a, sessionOf(a, ps, sp, ts)); return sessions.get(a); };
       const isOn = (a) => { const st = normStatus(sess(a)?.status); return st === "working" || st === "blocked"; };
       const placed = ps.filter((p) => p?.terminal && machineOf(p.terminal) === m)
         .map((p) => ({ address: p.terminal, active: isOn(p.terminal), at: provider.session(p.terminal)?.updatedAt ?? Number(sess(p.terminal)?.term?.status_ms ?? sess(p.terminal)?.term?.created_ms ?? 0) }));
@@ -743,53 +753,56 @@ class Panel {
   }
 
   render(cx) {
-    const t = tc();
-    takeFocus(this, cx, props()?.slot ?? "ob-outline", this.handle, (_cx, intent) => this.intent(intent));
-    const data = this.build();
-    const rows = [];
-    this.needSession = new Set();
-    const res = this.scope === "all" ? this.allView(t, rows, data) : this.tabView(t, rows, data);
-    this.index = new Map(rows.map(([k], i) => [k, i]));
-    this.order = rows.map(([k]) => k).filter((k) => this.runOf(k) || this.agentOf(k) || k.startsWith("h:") || k.startsWith("pane:"));
-    if (this.pendingScroll && this.index.has(this.pendingScroll)) {
-      this.scroll.scroll_to_item(this.index.get(this.pendingScroll));
-      this.pendingScroll = null;
-    }
-    const need = [...this.needSession].filter((pair) => {
-      const [mk, prog] = pair.split("\u0000");
-      return !(`${mk}:${prog}` in this.sessionSupport);
-    });
-    this.needSession.clear();
-    if (need.length) cx.timer.after(0, (cx) => {
-      for (const pair of need) {
-        const [mk, prog] = pair.split("\u0000");
-        this.checkSessionSupport(mk === "local" ? null : mk, prog, cx);
+    return withRenderSnapshot((frame) => {
+      const t = tc();
+      takeFocus(this, cx, props()?.slot ?? "ob-outline", this.handle, (_cx, intent) => this.intent(intent));
+      const data = this.build(frame);
+      const rows = [];
+      this.needSession = new Set();
+      const res = this.scope === "all" ? this.allView(t, rows, data) : this.tabView(t, rows, data);
+      this.index = new Map(rows.map(([k], i) => [k, i]));
+      this.order = rows.map(([k]) => k).filter((k) => data.runKeys.has(k) || data.agentKeys.has(k) || k.startsWith("h:") || k.startsWith("pane:"));
+      if (this.pendingScroll && this.index.has(this.pendingScroll)) {
+        this.scroll.scroll_to_item(this.index.get(this.pendingScroll));
+        this.pendingScroll = null;
       }
+      const need = [...this.needSession].filter((pair) => {
+        const [mk, prog] = pair.split("\u0000");
+        return !(`${mk}:${prog}` in this.sessionSupport);
+      });
+      this.needSession.clear();
+      if (need.length) cx.timer.after(0, (cx) => {
+        for (const pair of need) {
+          const [mk, prog] = pair.split("\u0000");
+          this.checkSessionSupport(mk === "local" ? null : mk, prog, cx);
+        }
+      });
+      const pinned = this.scope === "tab" && Boolean(this.pinnedInTab);
+      const paused = feedLine(data.f?.at);
+      return v_flex().id("root").track_focus(this.handle).size_full().min_h(0).bg(t.chrome).text_color(t.foreground)
+        .on_size_change((s, cx) => { const w = s.width / (settings().zoom || 1); if (Math.abs(w - this.w) > 1) { this.w = w; cx.notify(); } })
+        .on_key_down((e, cx) => {
+          if (e.key === "down" || e.key === "j") this.move(1);
+          else if (e.key === "up" || e.key === "k") this.move(-1);
+          else if ((e.key === "enter" || e.key === "space") && this.cursor) {
+            if (this.cursor.startsWith("h:")) this.attach(this.cursor.slice(2), undefined, cx); else this.click(this.cursor, cx);
+          } else if (e.key === "l" && this.cursor) this.follow(this.runOf(this.cursor));
+          else if (e.key === "t" && this.cursor) this.transcript(this.cursor);
+          else if (e.key === "escape") { this.cursor = null; const f = focused(); if (f?.pane) run("pane.focus", { pane: f.pane }); }
+          else return;
+          cx.stop_propagation();
+          cx.notify();
+        })
+        .child(this.toolbar(t, pinned, data.ms))
+        .child(div().h(1).flex_none().bg(t.border))
+        .when(Boolean(paused), (e) => e.child(div().id("feed-paused").px(S.pad).py(3).text_size(S.textXs).text_color(t.dim).child(paused)))
+        .child(div().id("list-wrap").relative().flex_1().min_h(0)
+          .child(v_flex().id("list").size_full().pt(4).overflow_y_scroll().track_scroll(this.scroll)
+            .children(rows.map(([, el]) => el))
+            .when(Boolean(res.empty), (e) => e.child(res.empty))
+            .child(div().id("list-end").h(8).flex_none()))
+          .child(Scrollbar.vertical("list").absolute().inset_0()));
     });
-    const pinned = this.scope === "tab" && Boolean(this.pinnedInTab);
-    return v_flex().id("root").track_focus(this.handle).size_full().min_h(0).bg(t.chrome).text_color(t.foreground)
-      .on_size_change((s, cx) => { const w = s.width / (settings().zoom || 1); if (Math.abs(w - this.w) > 1) { this.w = w; cx.notify(); } })
-      .on_key_down((e, cx) => {
-        if (e.key === "down" || e.key === "j") this.move(1);
-        else if (e.key === "up" || e.key === "k") this.move(-1);
-        else if ((e.key === "enter" || e.key === "space") && this.cursor) {
-          if (this.cursor.startsWith("h:")) this.attach(this.cursor.slice(2), undefined, cx); else this.click(this.cursor, cx);
-        } else if (e.key === "l" && this.cursor) this.follow(this.runOf(this.cursor));
-        else if (e.key === "t" && this.cursor) this.transcript(this.cursor);
-        else if (e.key === "escape") { this.cursor = null; const f = focused(); if (f?.pane) run("pane.focus", { pane: f.pane }); }
-        else return;
-        cx.stop_propagation();
-        cx.notify();
-      })
-      .child(this.toolbar(t, pinned))
-      .child(div().h(1).flex_none().bg(t.border))
-      .when(Boolean(feedLine(feed()?.at)), (e) => e.child(div().id("feed-paused").px(S.pad).py(3).text_size(S.textXs).text_color(t.dim).child(feedLine(feed()?.at))))
-      .child(div().id("list-wrap").relative().flex_1().min_h(0)
-        .child(v_flex().id("list").size_full().pt(4).overflow_y_scroll().track_scroll(this.scroll)
-          .children(rows.map(([, el]) => el))
-          .when(Boolean(res.empty), (e) => e.child(res.empty))
-          .child(div().id("list-end").h(8).flex_none()))
-        .child(Scrollbar.vertical("list").absolute().inset_0()));
   }
 }
 

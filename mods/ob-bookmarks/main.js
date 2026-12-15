@@ -14,7 +14,7 @@ import {
   sectionHeader, takeFocus, bookmarks, toggleBookmark, tabLabel, paneName, current, provider, bindingFor, chordLabel,
   openView, machineOf, ago,
   attentionStatus, effectiveStatus, paneAttention, tabAttention, spaceAttention, getDismissed, terminalsByAddress,
-  splitCmd, lsGet, lsSet, locateCommand,
+  splitCmd, lsGet, lsSet, locateCommand, withRenderSnapshot,
 } from "./kit.js";
 
 const KINDS = [["space", "Spaces"], ["tab", "Tabs"], ["terminal", "Sessions"], ["run", "Runs"]];
@@ -219,51 +219,53 @@ export default class Bookmarks extends View {
   }
 
   render(cx) {
-    const t = theme();
-    takeFocus(this, cx, props()?.slot ?? "ob-bookmarks", this.handle, () => { this.kbd = true; if (this.cursor < 0) this.cursor = this.order()[0] ?? -1; });
-    const list = this.list();
-    const ctx = this.ctx();
-    const rows = [];
-    this.rowIndex = new Map();
-    for (const [kind, title] of KINDS) {
-      const mine = list.map((b, i) => [b, i]).filter(([b]) => b.kind === kind);
-      if (!mine.length) continue;
-      const open = !this.folded.has(kind);
-      rows.push(sectionHeader({ id: `sec-${kind}`, title: title.toUpperCase(), count: mine.length, open,
-        onToggle: (_e, cx) => { open ? this.folded.add(kind) : this.folded.delete(kind); lsSet("folded", [...this.folded]); cx.notify(); } }));
-      if (open) for (const [b, i] of mine) { this.rowIndex.set(i, rows.length); rows.push(this.row(b, i, ctx, t)); }
-    }
-    const chord = bindingFor("ob-tabs.bookmark");
-    const body = list.length
-      ? div().relative().flex_1().min_h(0)
-        .child(v_flex().id("list").size_full().px(4).pb(12).overflow_y_scroll().track_scroll(this.scroll)
-          .on_mouse_up("left", (_e, cx) => { if (this.pressed != null) { this.pressed = null; this.over = null; cx.notify(); } })
-          .children(rows))
-        .child(Scrollbar.vertical("list").absolute().inset_0())
-      : emptyState({ icon: "bookmark", title: "No bookmarks yet",
-        body: `Right-click a session and choose Bookmark${chord ? `, or press ${chordLabel(chord)}` : ""}. Bookmarked spaces, tabs, sessions and runs stay one click away.`,
-        action: { id: "bm-add-tab", label: "Bookmark this tab", onClick: (_e, cx) => { this.add("tab"); cx.notify(); } } });
-    const cur = current();
-    return v_flex().id("root").track_focus(this.handle).size_full().min_h(0).bg(t.chrome).text_size(S.text)
-      .on_size_change((s, cx) => { const w = s.width / (settings().zoom ?? 1); if (Math.abs(w - this.w) > 1) { this.w = w; cx.notify(); } })
-      .on_key_down((e, cx) => {
-        if (e.key === "down") this.step(1);
-        else if (e.key === "up") this.step(-1);
-        else if (e.key === "enter") { const b = this.list()[this.cursor]; if (b) this.open(b); }
-        else if (e.key === "delete" || e.key === "backspace") { if (this.list()[this.cursor]) this.command(`remove:${this.cursor}`); }
-        else if (e.key === "escape") { this.kbd = false; }
-        else return;
-        cx.stop_propagation(); cx.notify();
-      })
-      .child(h_flex().id("toolbar").h(S.toolbar).flex_none().px(S.pad).gap(2).items_center().justify_center()
-        .child(iconButton({ id: "tb-add", icon: "bookmark-plus", tip: "Bookmark what you're looking at",
-          onClick: () => openMenu([
-            { label: "This tab", icon: "tab", command: "ob-bookmarks.add:tab", disabled: !cur.tab, kbd: chord ?? undefined },
-            { label: "This space", icon: "folder", command: "ob-bookmarks.add:space", disabled: !cur.space },
-            { label: "This session", icon: "terminal", command: "ob-bookmarks.add:session", disabled: !cur.terminal },
-          ], { width: 230, title: "Bookmark" }) }))
-        .child(iconButton({ id: "tb-fold", icon: this.folded.size ? "expand-all" : "collapse-all", tip: this.folded.size ? "Expand all" : "Collapse all", disabled: !list.length,
-          onClick: (_e, cx) => { if (this.folded.size) this.folded.clear(); else KINDS.forEach(([k]) => this.folded.add(k)); lsSet("folded", [...this.folded]); cx.notify(); } })))
-      .child(body);
+    return withRenderSnapshot(() => {
+      const t = theme();
+      takeFocus(this, cx, props()?.slot ?? "ob-bookmarks", this.handle, () => { this.kbd = true; if (this.cursor < 0) this.cursor = this.order()[0] ?? -1; });
+      const list = this.list();
+      const ctx = this.ctx();
+      const rows = [];
+      this.rowIndex = new Map();
+      for (const [kind, title] of KINDS) {
+        const mine = list.map((b, i) => [b, i]).filter(([b]) => b.kind === kind);
+        if (!mine.length) continue;
+        const open = !this.folded.has(kind);
+        rows.push(sectionHeader({ id: `sec-${kind}`, title: title.toUpperCase(), count: mine.length, open,
+          onToggle: (_e, cx) => { open ? this.folded.add(kind) : this.folded.delete(kind); lsSet("folded", [...this.folded]); cx.notify(); } }));
+        if (open) for (const [b, i] of mine) { this.rowIndex.set(i, rows.length); rows.push(this.row(b, i, ctx, t)); }
+      }
+      const chord = bindingFor("ob-tabs.bookmark");
+      const body = list.length
+        ? div().relative().flex_1().min_h(0)
+          .child(v_flex().id("list").size_full().px(4).pb(12).overflow_y_scroll().track_scroll(this.scroll)
+            .on_mouse_up("left", (_e, cx) => { if (this.pressed != null) { this.pressed = null; this.over = null; cx.notify(); } })
+            .children(rows))
+          .child(Scrollbar.vertical("list").absolute().inset_0())
+        : emptyState({ icon: "bookmark", title: "No bookmarks yet",
+          body: `Right-click a session and choose Bookmark${chord ? `, or press ${chordLabel(chord)}` : ""}. Bookmarked spaces, tabs, sessions and runs stay one click away.`,
+          action: { id: "bm-add-tab", label: "Bookmark this tab", onClick: (_e, cx) => { this.add("tab"); cx.notify(); } } });
+      const cur = current();
+      return v_flex().id("root").track_focus(this.handle).size_full().min_h(0).bg(t.chrome).text_size(S.text)
+        .on_size_change((s, cx) => { const w = s.width / (settings().zoom ?? 1); if (Math.abs(w - this.w) > 1) { this.w = w; cx.notify(); } })
+        .on_key_down((e, cx) => {
+          if (e.key === "down") this.step(1);
+          else if (e.key === "up") this.step(-1);
+          else if (e.key === "enter") { const b = this.list()[this.cursor]; if (b) this.open(b); }
+          else if (e.key === "delete" || e.key === "backspace") { if (this.list()[this.cursor]) this.command(`remove:${this.cursor}`); }
+          else if (e.key === "escape") { this.kbd = false; }
+          else return;
+          cx.stop_propagation(); cx.notify();
+        })
+        .child(h_flex().id("toolbar").h(S.toolbar).flex_none().px(S.pad).gap(2).items_center().justify_center()
+          .child(iconButton({ id: "tb-add", icon: "bookmark-plus", tip: "Bookmark what you're looking at",
+            onClick: () => openMenu([
+              { label: "This tab", icon: "tab", command: "ob-bookmarks.add:tab", disabled: !cur.tab, kbd: chord ?? undefined },
+              { label: "This space", icon: "folder", command: "ob-bookmarks.add:space", disabled: !cur.space },
+              { label: "This session", icon: "terminal", command: "ob-bookmarks.add:session", disabled: !cur.terminal },
+            ], { width: 230, title: "Bookmark" }) }))
+          .child(iconButton({ id: "tb-fold", icon: this.folded.size ? "expand-all" : "collapse-all", tip: this.folded.size ? "Expand all" : "Collapse all", disabled: !list.length,
+            onClick: (_e, cx) => { if (this.folded.size) this.folded.clear(); else KINDS.forEach(([k]) => this.folded.add(k)); lsSet("folded", [...this.folded]); cx.notify(); } })))
+        .child(body);
+    });
   }
 }

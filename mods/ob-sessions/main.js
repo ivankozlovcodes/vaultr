@@ -25,7 +25,7 @@ import {
   mKeyOf, normHidden, isMachineHidden, isSpaceHidden, isTabHidden, patchHidden, getHidden, updateHidden,
   hasMod,
   paneAttention, tabAttention, spaceAttention, getDismissed, terminalsByAddress,
-  splitCmd, lsGet, lsSet,
+  splitCmd, lsGet, lsSet, withRenderSnapshot,
 } from "./kit.js";
 import { Git } from "./git.js";
 import { matchQ } from "./match.js";
@@ -273,11 +273,10 @@ export default class Sessions extends View {
 
   // ------------------------------------------------------------------ the model
   // A tree of nodes: { key, kind, label, text, children, parent, defaultOpen, reps: {machine, space, tab, pane, terminal}, ... }
-  sortSpaces(list) {
+  sortSpaces(list, ps = panes(), sp = spaces()) {
     const by = this.sort;
-    const order = new Map(spaces().map((s, i) => [s.id, i]));
+    const order = new Map(sp.map((s, i) => [s.id, i]));
     const act = (s) => Math.max(0, ...(s.tabs ?? []).map((x) => x.changed_at ?? 0));
-    const ps = panes();
     const out = [...list];
     if (by === "name") out.sort((a, b) => a.name.localeCompare(b.name));
     else if (by === "name-desc") out.sort((a, b) => b.name.localeCompare(a.name));
@@ -355,7 +354,7 @@ export default class Sessions extends View {
     // Spaces of one machine, worktree checkouts under their repo's main checkout (display only).
     const placeSpaces = (list, parent) => {
       const visible = list.filter((w) => !h.spaces.has(w.id));
-      const sorted = this.sortSpaces(visible);
+      const sorted = this.sortSpaces(visible, ps, sp);
       const info = new Map(sorted.map((w) => [w.id, this.git.of(w, ps)]));
       const mains = new Map();
       for (const w of sorted) { const g = info.get(w.id); if (g && !g.linked && !mains.has(g.repo)) mains.set(g.repo, w.id); }
@@ -1190,70 +1189,72 @@ export default class Sessions extends View {
   }
 
   render(cx) {
-    const t = theme();
-    takeFocus(this, cx, props()?.slot ?? "ob-sessions", this.handle, (_cx, intent) => {
-      this.kbd = true;
-      if (intent === "reveal") this.reveal(true);
-      else if (!this.cursor) this.cursor = this.selectedKey(this.rows);
+    return withRenderSnapshot(() => {
+      const t = theme();
+      takeFocus(this, cx, props()?.slot ?? "ob-sessions", this.handle, (_cx, intent) => {
+        this.kbd = true;
+        if (intent === "reveal") this.reveal(true);
+        else if (!this.cursor) this.cursor = this.selectedKey(this.rows);
+      });
+      this.assignColors();
+      const now = Date.now();
+      const sp = spaces(), ps = panes();
+      const due = this.git.due(now, sp, ps, machines(), Boolean(appWindow()?.active), (m) => this.folded.has(mkey(m)) || isMachineHidden(this.hiddenState(), m));
+      if (due.size) cx.timer.after(0, (cx) => this.git.refresh(due, cx));
+
+      const f = focused();
+      const fkey = f ? `${f.space}|${f.tab}|${f.pane}` : null;
+      if (fkey !== this.lastFocus) { const first = this.lastFocus === undefined; this.lastFocus = fkey; if (this.autoReveal && !first) this.reveal(false); }
+
+      const model = this.model();
+      this.byKey = model.byKey;
+      let rows = this.flatten(model);
+      this.rows = rows;
+      if (this.cursor && !rows.some((r) => r.key === this.cursor)) {
+        // The cursor's row went away (closed, folded, filtered): keep it on its nearest shown ancestor.
+        let n = model.byKey.get(this.cursor)?.parent;
+        while (n && !rows.some((r) => r.key === n.key)) n = n.parent;
+        this.cursor = n?.key ?? null;
+      }
+      if (this.pendingReveal) {
+        const pr = this.pendingReveal;
+        const i = rows.findIndex((r) => r.key === pr.key);
+        if (i >= 0) { this.cursor = pr.key; if (pr.explicit) this.kbd = true; this.scroll.scroll_to_item(i); }
+        this.pendingReveal = null;
+      }
+      const sel = this.selectedKey(rows);
+      const railMode = this.w < 160;
+      const q = this.filter.trim();
+      const matches = q ? [...model.byKey.values()].filter((n) => n.match).length : 0;
+
+      let body;
+      if (railMode) body = this.rail(model, t, sel);
+      else if (!sp.length && !rows.some((r) => r.kind === "loading" || r.kind === "new" || r.node)) {
+        body = emptyState({ icon: "sessions", title: "No sessions yet", body: "A session is a tab: its terminals and agents, on this computer or another machine.",
+          action: { id: "empty-new", label: "New tab", onClick: () => run("tab.new", {}) } });
+      } else if (q && !rows.some((r) => r.node)) {
+        body = emptyState({ icon: "search", title: "No matches", body: `Nothing here matches “${q}”.`,
+          action: { id: "empty-clear", label: "Clear filter", onClick: (_e, cx) => { this.input.set_value(""); this.setFilter(""); cx.notify(); } } });
+      } else {
+        body = div().relative().flex_1().min_h(0)
+          .child(v_flex().id("list").size_full().px(4).pb(12).overflow_y_scroll().track_scroll(this.scroll)
+            .on_hover((on, cx) => { if (!on && this.pressed) { this.pressed = null; this.over = null; cx.notify(); } })
+            .on_mouse_up("left", (_e, cx) => { if (this.pressed) { this.pressed = null; this.over = null; cx.notify(); } })
+            .children(rows.map((r) => (r.node ? (r.node.kind === "machine" ? this.machineRow(r, t, sel) : this.nodeRow(r, t, sel, now)) : this.pseudoRow(r, t)))))
+          .child(Scrollbar.vertical("list").absolute().inset_0());
+      }
+
+      return v_flex().id("root").track_focus(this.handle).size_full().min_h(0).bg(t.chrome).text_size(S.text)
+        .on_size_change((s, cx) => { const w = s.width / (settings().zoom ?? 1); if (Math.abs(w - this.w) > 1) { this.w = w; cx.notify(); } })
+        .on_key_down((e, cx) => this.key(e, cx))
+        .when(!railMode, (e) => e.child(this.toolbar(t))
+          .child(h_flex().flex_none().pb(6).child(inputFrame("filter", Input.new(this.input).h_full().text_size(S.textSm).text_color(t.foreground), {
+            focused: this.inputFocused, icon: "filter",
+            right: q ? [badge(String(matches)), iconButton({ id: "filter-clear", icon: "x", size: 18, iconSize: S.iconXs, tip: "Clear filter (Esc)",
+              onClick: (_e, cx) => { this.input.set_value(""); this.setFilter(""); cx.notify(); } })] : [],
+          }).flex_1())))
+        .child(body);
     });
-    this.assignColors();
-    const now = Date.now();
-    const sp = spaces(), ps = panes();
-    const due = this.git.due(now, sp, ps, machines(), Boolean(appWindow()?.active), (m) => this.folded.has(mkey(m)) || isMachineHidden(this.hiddenState(), m));
-    if (due.size) cx.timer.after(0, (cx) => this.git.refresh(due, cx));
-
-    const f = focused();
-    const fkey = f ? `${f.space}|${f.tab}|${f.pane}` : null;
-    if (fkey !== this.lastFocus) { const first = this.lastFocus === undefined; this.lastFocus = fkey; if (this.autoReveal && !first) this.reveal(false); }
-
-    const model = this.model();
-    this.byKey = model.byKey;
-    let rows = this.flatten(model);
-    this.rows = rows;
-    if (this.cursor && !rows.some((r) => r.key === this.cursor)) {
-      // The cursor's row went away (closed, folded, filtered): keep it on its nearest shown ancestor.
-      let n = model.byKey.get(this.cursor)?.parent;
-      while (n && !rows.some((r) => r.key === n.key)) n = n.parent;
-      this.cursor = n?.key ?? null;
-    }
-    if (this.pendingReveal) {
-      const pr = this.pendingReveal;
-      const i = rows.findIndex((r) => r.key === pr.key);
-      if (i >= 0) { this.cursor = pr.key; if (pr.explicit) this.kbd = true; this.scroll.scroll_to_item(i); }
-      this.pendingReveal = null;
-    }
-    const sel = this.selectedKey(rows);
-    const railMode = this.w < 160;
-    const q = this.filter.trim();
-    const matches = q ? [...model.byKey.values()].filter((n) => n.match).length : 0;
-
-    let body;
-    if (railMode) body = this.rail(model, t, sel);
-    else if (!sp.length && !rows.some((r) => r.kind === "loading" || r.kind === "new" || r.node)) {
-      body = emptyState({ icon: "sessions", title: "No sessions yet", body: "A session is a tab: its terminals and agents, on this computer or another machine.",
-        action: { id: "empty-new", label: "New tab", onClick: () => run("tab.new", {}) } });
-    } else if (q && !rows.some((r) => r.node)) {
-      body = emptyState({ icon: "search", title: "No matches", body: `Nothing here matches “${q}”.`,
-        action: { id: "empty-clear", label: "Clear filter", onClick: (_e, cx) => { this.input.set_value(""); this.setFilter(""); cx.notify(); } } });
-    } else {
-      body = div().relative().flex_1().min_h(0)
-        .child(v_flex().id("list").size_full().px(4).pb(12).overflow_y_scroll().track_scroll(this.scroll)
-          .on_hover((on, cx) => { if (!on && this.pressed) { this.pressed = null; this.over = null; cx.notify(); } })
-          .on_mouse_up("left", (_e, cx) => { if (this.pressed) { this.pressed = null; this.over = null; cx.notify(); } })
-          .children(rows.map((r) => (r.node ? (r.node.kind === "machine" ? this.machineRow(r, t, sel) : this.nodeRow(r, t, sel, now)) : this.pseudoRow(r, t)))))
-        .child(Scrollbar.vertical("list").absolute().inset_0());
-    }
-
-    return v_flex().id("root").track_focus(this.handle).size_full().min_h(0).bg(t.chrome).text_size(S.text)
-      .on_size_change((s, cx) => { const w = s.width / (settings().zoom ?? 1); if (Math.abs(w - this.w) > 1) { this.w = w; cx.notify(); } })
-      .on_key_down((e, cx) => this.key(e, cx))
-      .when(!railMode, (e) => e.child(this.toolbar(t))
-        .child(h_flex().flex_none().pb(6).child(inputFrame("filter", Input.new(this.input).h_full().text_size(S.textSm).text_color(t.foreground), {
-          focused: this.inputFocused, icon: "filter",
-          right: q ? [badge(String(matches)), iconButton({ id: "filter-clear", icon: "x", size: 18, iconSize: S.iconXs, tip: "Clear filter (Esc)",
-            onClick: (_e, cx) => { this.input.set_value(""); this.setFilter(""); cx.notify(); } })] : [],
-        }).flex_1())))
-      .child(body);
   }
 
   key(e, cx) {

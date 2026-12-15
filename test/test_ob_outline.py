@@ -832,6 +832,7 @@ def run_outline_obc(body, state):
             'export const termStatus = (t, fb = null) => fb ?? (typeof t?.status === "string" ? t.status : t?.status?.state) ?? null;\n'
             'export const matchRecordId = (a, b) => Boolean(a && b) && a === b;\n'
             'export const terminalsByAddress = (ts = []) => new Map((ts || []).filter((t) => t?.address).map((t) => [t.address, t]));\n'
+            'export const renderFrame = () => null;\n'
             'export const effectiveStatus = (raw, addr) => ((raw === "idle" || raw === "done" || raw == null) && (provider.session(addr)?.scheduled ?? 0) > 0 ? "working" : (raw ?? null));\n'
         )
         Path(folder, "kit.js").write_text(kit_js, encoding="utf-8")
@@ -1046,6 +1047,7 @@ def run_outline_panel(body, state):
             "export const statusMark = (s) => ({ kind: 'statusMark', s });\n"
             "export const normStatus = (s) => s === 'error' ? 'blocked' : s === 'done' ? 'idle' : (s ?? null);\n"
             "export const effectiveStatus = (raw, addr) => ((raw === 'idle' || raw === 'done' || raw == null) && (provider.session(addr)?.scheduled ?? 0) > 0 ? 'working' : (raw ?? null));\n"
+            "export const terminalsByAddress = (ts = []) => new Map((ts || []).filter((t) => t?.address).map((t) => [t.address, t]));\n"
             "export const sectionHeader = (o) => ({ kind: 'sectionHeader', ...o });\n"
             "export const treeRow = (o) => ({ kind: 'treeRow', id: o.id, depth: o.depth, label: o.label, dim: o.dim, after: (o.after || []).filter(Boolean).map((x) => x?._node ?? x), right: (o.right || []).filter(Boolean).map((x) => x?._node ?? x) });\n"
             "export const emptyState = (o) => ({ kind: 'emptyState', ...o });\n"
@@ -1207,6 +1209,275 @@ class ChildRowToolAndGoButton(unittest.TestCase):
         self.assertEqual(r, {"active": True, "inactive": False, "dim": False})
         s = run_outline_obc('return O.sessionOf("t_sched_kid")?.status;', state)
         self.assertEqual(s, "working")
+
+
+def run_outline_real_kit(body, state):
+    """Run real mods/ob-outline/main.js with real kit/*.js (kit, obc, provider, attention, names, etc.)
+    and instrumented herdr.js counting host FFI calls per render."""
+    folder = tempfile.mkdtemp(prefix="ob-outline-budget-")
+    try:
+        for p in Path(ROOT, "kit").glob("*.js"):
+            txt = p.read_text(encoding="utf-8")
+            if p.name == "kit.js":
+                txt = txt.replace('export const MOD = "__MOD__";', 'export const MOD = "ob-outline";')
+                txt = local_imports(txt)
+            elif p.name == "obc.js":
+                txt = local_imports(txt)
+            Path(folder, p.name).write_text(txt, encoding="utf-8")
+        for name in ("main.js", "rows.js", "terminals.js", "tree.js", "actions.js"):
+            txt = Path(ROOT, "mods", "ob-outline", name).read_text(encoding="utf-8")
+            if name == "main.js":
+                txt = local_imports(txt)
+            Path(folder, name).write_text(txt, encoding="utf-8")
+        Path(folder, "viewer.js").write_text(
+            "export class Viewer { init() {} render() { return null; } command() {} }\n",
+            encoding="utf-8",
+        )
+        Path(folder, "gpui-kit.js").write_text(
+            "const make = (tag) => {\n"
+            "  const n = { tag, children: [], props: {} };\n"
+            "  const p = new Proxy(() => n, {\n"
+            "    get: (_t, k) => {\n"
+            "      if (k === '_node') return n;\n"
+            "      if (k === 'child') return (c) => { if (c != null) n.children.push(c?._node ?? c); return p; };\n"
+            "      if (k === 'children') return (cs) => { for (const c of cs || []) if (c != null) n.children.push(c?._node ?? c); return p; };\n"
+            "      if (k === 'when') return (cond, fn) => (cond ? (fn(p) || p) : p);\n"
+            "      return (...args) => { n.props[k] = args.length === 1 ? args[0] : args; return p; };\n"
+            "    },\n"
+            "  });\n"
+            "  return p;\n"
+            "};\n"
+            "export class View {}\n"
+            "export const div = () => make('div');\n"
+            "export const svg = () => make('svg');\n"
+            "export const image = () => make('image');\n",
+            encoding="utf-8",
+        )
+        Path(folder, "gpui-base.js").write_text(
+            "import { div } from './gpui-kit.js';\n"
+            "export const v_flex = () => div();\n"
+            "export const h_flex = () => div();\n"
+            "export const ScrollHandle = { new: () => ({ scroll_to_item() {} }) };\n"
+            "export const Scrollbar = { vertical: () => div() };\n",
+            encoding="utf-8",
+        )
+        Path(folder, "herdr.js").write_text(
+            f"export const STATE = {json.dumps(state)};\n"
+            "export const counts = { sharedSubagents: 0, sharedTotal: 0, terminals: 0, agents: 0, panes: 0, spaces: 0, machines: 0 };\n"
+            "export function resetCounts() { for (const k of Object.keys(counts)) counts[k] = 0; }\n"
+            "export const props = () => ({ slot: 'ob-outline' });\n"
+            "export const theme = () => ({ muted: '#888', dim: '#666', blocked: '#f00', working: '#0af', done: '#0c6', idle: '#999', ansi2: '#0c6', chrome: '#111', background: '#000', foreground: '#eee', border: '#333', accent: '#0af', accent_foreground: '#fff', raised: '#222', selected: '#333', hover: '#2a2a2a', input: '#444' });\n"
+            "export const run = () => {};\n"
+            "export const nextCommand = () => new Promise(() => {});\n"
+            "export const settings = () => ({ zoom: 1 });\n"
+            "export const exec = async () => ({ code: 0, stdout: '' });\n"
+            "export const hc = async () => ({});\n"
+            "export const machines = () => { counts.machines++; return STATE.machines || []; };\n"
+            "export const spaces = () => { counts.spaces++; return STATE.spaces || []; };\n"
+            "export const panes = () => { counts.panes++; return STATE.panes || []; };\n"
+            "export const agents = () => { counts.agents++; return STATE.agents || []; };\n"
+            "export const terminals = () => { counts.terminals++; return STATE.terminals || []; };\n"
+            "export const layout = () => ({ id: 'root', children: [{ id: 'ob-outline' }] });\n"
+            "export const focused = () => STATE.focused || null;\n"
+            "export const shared = (k) => { counts.sharedTotal++; if (k === 'ob.subagents') counts.sharedSubagents++; return STATE.shared?.[k]; };\n"
+            "export const setShared = (k, v) => { STATE.shared = STATE.shared || {}; STATE.shared[k] = v; };\n"
+            "export const keys = () => [];\n"
+            "export const home = () => '/srv/home';\n"
+            "export const appHome = () => '/tmp/app';\n"
+            "export const readTextFile = async () => null;\n"
+            "export const openOverlay = () => {};\n"
+            "export const notify = () => {};\n"
+            "export const window = () => ({ platform: 'linux' });\n",
+            encoding="utf-8",
+        )
+        code = (
+            "globalThis.localStorage = { getItem: () => null, setItem: () => {} };\n"
+            f'import Outline from "{Path(folder, "main.js").as_uri()}";\n'
+            f'import {{ STATE, counts, resetCounts }} from "{Path(folder, "herdr.js").as_uri()}";\n'
+            "const o = new Outline();\n"
+            "const cx = { focus_handle: () => ({ focus() {} }), timer: { every: () => {}, after: () => {} }, spawn: () => {} };\n"
+            "o.init(null, cx);\n"
+            "const panel = o.view;\n"
+            "panel.w = 368;\n"
+            f"console.log(JSON.stringify((() => {{ {body} }})()));\n"
+        )
+        out = subprocess.run([NODE, "--input-type=module", "-e", code], capture_output=True, text=True, timeout=30)
+        if out.returncode != 0:
+            raise AssertionError(out.stderr.strip() or "node failed")
+        return json.loads(out.stdout)
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+
+
+@unittest.skipUnless(NODE, "node is not installed: outline render budget tests are skipped")
+class OutlineRenderBudget(unittest.TestCase):
+    """ob-outline All-scope and Tab-scope renders stay O(1) in host/shared FFI reads and cycle-safe."""
+
+    def _multi_machine_state(self):
+        machines = [
+            {"name": None, "layout": "ready"},
+            {"name": "box-a", "layout": "unavailable"},
+            {"name": "box-b", "layout": "unavailable"},
+            {"name": "box-c", "layout": "unavailable"},
+        ]
+        spaces = []
+        panes = []
+        agents = []
+        terminals = []
+        terms_feed = {}
+        # Local spaces (4 panes) + remote box-a (7 panes) + box-b (2 panes) + box-c (4 panes) = 17 panes.
+        specs = [
+            (None, "sp-l1", "proj-a", "tb-l1", "main", "p-l1", "t1", "idle", True),
+            (None, "sp-l2", "proj-b", "tb-l2", "work", "p-l2", "t2", "working", True),
+            (None, "sp-l2", "proj-b", "tb-l3", "docs", "p-l3", "t3", "idle", True),
+            (None, "sp-l3", "shell", "tb-l4", "1", "p-l4", "t4", None, False),
+            ("box-a", "box-a/sp1", "repo-1", "box-a/tb1", "worker", "box-a/p1", "box-a/t10", "idle", True),
+            ("box-a", "box-a/sp1", "repo-1", "box-a/tb2", "learn", "box-a/p2", "box-a/t11", "idle", True),
+            ("box-a", "box-a/sp2", "repo-2", "box-a/tb3", "1", "box-a/p3", "box-a/t12", "idle", True),
+            ("box-a", "box-a/sp3", "repo-3", "box-a/tb4", "1", "box-a/p4", "box-a/t13", "idle", True),
+            ("box-a", "box-a/sp4", "repo-4", "box-a/tb5", "1", "box-a/p5", "box-a/t14", "idle", True),
+            ("box-a", "box-a/sp5", "repo-5", "box-a/tb6", "1", "box-a/p6", "box-a/t15", "idle", True),
+            ("box-a", "box-a/sp6", "repo-6", "box-a/tb7", "1", "box-a/p7", "box-a/t16", "idle", True),
+            ("box-b", "box-b/sp1", "host-b", "box-b/tb1", "1", "box-b/p1", "box-b/t20", None, False),
+            ("box-b", "box-b/sp2", "host-b2", "box-b/tb2", "1", "box-b/p2", "box-b/t21", "idle", True),
+            ("box-c", "box-c/sp1", "svc", "box-c/tb1", "1", "box-c/p1", "box-c/t30", None, False),
+            ("box-c", "box-c/sp1", "svc", "box-c/tb2", "2", "box-c/p2", "box-c/t31", None, False),
+            ("box-c", "box-c/sp1", "svc", "box-c/tb3", "3", "box-c/p3", "box-c/t32", None, False),
+            ("box-c", "box-c/sp2", "build", "box-c/tb4", "1", "box-c/p4", "box-c/t33", None, False),
+        ]
+        by_space = {}
+        for m, sid, sname, tid, tname, pid, addr, st, is_ag in specs:
+            sp = by_space.setdefault(sid, {"id": sid, "name": sname, "machine": m, "active": sid == "box-a/sp1", "status": st, "tabs": []})
+            sp["tabs"].append({"id": tid, "name": tname, "named": True, "active": tid == "box-a/tb1", "status": st})
+            prog = {"key": "agent", "name": "agent", "agent": True, "shell": False} if is_ag else {"key": "shell", "name": "bash", "agent": False, "shell": True}
+            panes.append({"pane": pid, "terminal": addr, "tab": tid, "title": f"title-{addr}", "cwd": "/srv/work", "status": st, "program": prog, "focused": pid == "box-a/p1"})
+            terminals.append({"address": addr, "parent": None, "state": "live", "status": st, "status_ms": 1000, "program": prog})
+            if is_ag:
+                agents.append({"address": addr, "pane": pid, "space": sid, "space_name": sname, "tab": tid, "tab_name": tname, "status": st, "program": prog})
+                terms_feed[addr] = {
+                    "provider": "alpha",
+                    "title": f"Session {addr}",
+                    "session": f"/tx/{addr.replace('/', '_')}.jsonl",
+                    "transcript": f"/tx/{addr.replace('/', '_')}.jsonl",
+                    "scheduled": 1 if addr == "box-a/t10" else 0,
+                    "updatedAt": 5000,
+                    "lastTool": {"tool": "Read", "args": "file.js"},
+                }
+        spaces.extend(by_space.values())
+        # Cross-machine child terminal (box-a/t101 -> parent t1 on local), grandchild, and a cycle pair.
+        ag_prog = {"key": "agent", "name": "agent", "agent": True, "shell": False}
+        terminals.extend([
+            {"address": "box-a/t101", "parent": "t1", "name": "remote-worker", "state": "live", "status": "working", "program": ag_prog},
+            {"address": "box-a/t102", "parent": "box-a/t101", "name": "nested-helper", "state": "live", "status": "idle", "program": ag_prog},
+            {"address": "box-b/t90", "parent": "box-b/t91", "name": "cycle-a", "state": "live", "status": "working", "program": ag_prog},
+            {"address": "box-b/t91", "parent": "box-b/t90", "name": "cycle-b", "state": "live", "status": "idle", "program": ag_prog},
+            {"address": "box-b/t92", "parent": "box-b/t92", "name": "self-loop", "state": "live", "status": "idle", "program": ag_prog},
+        ])
+        terms_feed["box-a/t101"] = {"provider": "alpha", "title": "Remote Worker", "transcript": "/tx/w101.jsonl", "lastTool": {"tool": "Edit", "args": "main.js"}}
+        terms_feed["box-a/t102"] = {"provider": "alpha", "title": "Nested Helper", "scheduled": 1}
+        return {
+            "machines": machines,
+            "spaces": spaces,
+            "panes": panes,
+            "agents": agents,
+            "terminals": terminals,
+            "focused": {"space": "box-a/sp1", "tab": "box-a/tb1", "pane": "box-a/p1", "terminal": "box-a/t10"},
+            "shared": {
+                "ob.subagents": {
+                    "v": 2,
+                    "at": 10000,
+                    "providers": {
+                        "alpha": {"id": "alpha", "name": "Alpha", "noun": "worker", "caps": ["title", "transcript", "subagents"]},
+                    },
+                    "machines": {
+                        "local": {"ok": True, "at": 10000},
+                        "box-a": {"ok": False, "stale": True, "at": 9000, "error": "unreachable"},
+                        "box-b": {"ok": False, "stale": True, "at": 9000, "error": "unreachable"},
+                        "box-c": {"ok": False, "stale": True, "at": 9000, "error": "unreachable"},
+                    },
+                    "terms": terms_feed,
+                    "runs": [
+                        {"key": "local:r1", "machine": None, "parent": "t2", "provider": "alpha", "id": "abcdef123456", "short": "abcdef12", "state": "running", "live": True, "lastUpdate": 9500, "steps": [{"agent": "planner", "status": "running", "tools": []}]},
+                        {"key": "box-a:r2", "machine": "box-a", "parent": "box-a/t10", "provider": "alpha", "id": "111122223333", "short": "11112222", "state": "done", "live": False, "endedAt": 8000, "steps": [{"agent": "runner", "status": "done", "tools": []}]},
+                    ],
+                    "subagents": [
+                        {"key": "local:a1", "machine": None, "parent": "t2", "provider": "alpha", "id": "a1", "desc": "Scan", "live": True, "ended": False, "updatedAt": 9600},
+                        {"key": "box-a:a2", "machine": "box-a", "parent": "box-a/t11", "provider": "alpha", "id": "a2", "desc": "Review", "live": False, "ended": True, "updatedAt": 7000},
+                    ],
+                },
+            },
+        }
+
+    def test_all_scope_render_stays_bounded_in_ffi_reads_and_handles_cross_machine_and_cycles(self):
+        state = self._multi_machine_state()
+        r = run_outline_real_kit(
+            """
+            panel.scope = "all";
+            panel.liveOnly = false;
+            resetCounts();
+            panel.render(cx);
+            const allCounts = { ...counts };
+            const allKeys = [...panel.index.keys()];
+            const allOrder = [...panel.order];
+
+            panel.liveOnly = true;
+            resetCounts();
+            panel.render(cx);
+            const liveCounts = { ...counts };
+            const liveKeys = [...panel.index.keys()];
+
+            panel.scope = "tab";
+            panel.liveOnly = false;
+            resetCounts();
+            panel.render(cx);
+            const tabCounts = { ...counts };
+            const tabKeys = [...panel.index.keys()];
+
+            // Mutate shared feed between renders: no stale cache across renders.
+            STATE.shared["ob.subagents"] = {
+              ...STATE.shared["ob.subagents"],
+              terms: {
+                ...STATE.shared["ob.subagents"].terms,
+                "box-a/t11": { ...STATE.shared["ob.subagents"].terms["box-a/t11"], scheduled: 1 },
+              },
+            };
+            panel.scope = "all";
+            panel.liveOnly = true;
+            resetCounts();
+            panel.render(cx);
+            const afterUpdateKeys = [...panel.index.keys()];
+            const afterUpdateCounts = { ...counts };
+
+            return { allCounts, allKeys, allOrder, liveCounts, liveKeys, tabCounts, tabKeys, afterUpdateKeys, afterUpdateCounts };
+            """,
+            state,
+        )
+        # Cross-machine child and grandchild rendered without cycles or hangs.
+        self.assertIn("h:box-a/t101", r["allKeys"])
+        self.assertIn("h:box-a/t102", r["allKeys"])
+        self.assertIn("h:box-b/t90", r["allKeys"])
+        self.assertIn("h:box-b/t91", r["allKeys"])
+        self.assertIn("h:box-b/t92", r["allKeys"])
+        # Live-only includes scheduled box-a/t10 and cross-machine child under box-a + t1 on local.
+        self.assertIn("p:box-a:box-a/t10", r["liveKeys"])
+        self.assertIn("h:box-a/t101", r["liveKeys"])
+        self.assertIn("h:box-a/t102", r["liveKeys"])
+        self.assertNotIn("p:box-a:box-a/t11", r["liveKeys"])
+        # Freshness: after updating box-a/t11 scheduled=1, next render picks it up immediately.
+        self.assertIn("p:box-a:box-a/t11", r["afterUpdateKeys"])
+        # Bounded O(1) host/shared reads per render (previously 1,000+ sharedSubagents and dozens of terminals/agents).
+        for label, c in (
+            ("all", r["allCounts"]),
+            ("all+liveOnly", r["liveCounts"]),
+            ("tab", r["tabCounts"]),
+            ("afterUpdate", r["afterUpdateCounts"]),
+        ):
+            self.assertLessEqual(c["sharedSubagents"], 2, f"{label}: {c}")
+            self.assertLessEqual(c["terminals"], 2, f"{label}: {c}")
+            self.assertLessEqual(c["agents"], 2, f"{label}: {c}")
+            self.assertLessEqual(c["panes"], 2, f"{label}: {c}")
+            self.assertLessEqual(c["spaces"], 2, f"{label}: {c}")
+            self.assertLessEqual(c["machines"], 2, f"{label}: {c}")
 
 
 if __name__ == "__main__":

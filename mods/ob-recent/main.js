@@ -11,7 +11,7 @@ import { v_flex, h_flex, ScrollHandle, Scrollbar } from "gpui-base";
 import { spaces, panes, agents, focused, run, theme, shared, props, nextCommand, settings, notify } from "herdr";
 import {
   S, alpha, icon, programIcon, iconButton, sectionHeader, emptyState, statusMark, effectiveStatus, terminalsByAddress, takeFocus, ago, mainAgents, placedTerminals,
-  splitCmd, lsGet, lsSet, locateCommand,
+  splitCmd, lsGet, lsSet, locateCommand, withRenderSnapshot,
 } from "./kit.js";
 import { agentChanges, newVisits, keepNewest } from "./events.js";
 import { visitRecord, agentRecord, liveOf, rowText, clickPlan } from "./rows.js";
@@ -126,59 +126,61 @@ export default class Recent extends View {
   }
 
   render(cx) {
-    const t = theme();
-    takeFocus(this, cx, props()?.slot ?? "ob-recent", this.handle, () => { this.kbd = true; if (this.cursor < 0 && this.items.length) this.cursor = 0; });
-    const now = Date.now();
-    const sp = spaces(), ps = panes();
-    const ag = agents();
-    const tmap = terminalsByAddress();
-    const effAgents = ag.map((a) => ({ ...a, status: effectiveStatus(a.status, a.address, tmap) }));
-    const effPanes = ps.map((p) => (p.terminal ? { ...p, status: effectiveStatus(p.status, p.terminal, tmap) } : p));
-    const placed = placedTerminals(ps);
-    this.track(effAgents, placed, now, sp);
-    this.mainAddrs = new Set(mainAgents(ag, placed).map((a) => a.address));
-    const world = { spaces: sp, panes: effPanes, agents: effAgents, mains: [...this.mainAddrs] };
-    let items = [...this.visits(now, sp, ps), ...this.events.filter((e) => e.kind === "agent")].filter((e) => e.at > this.clearedAt);
-    items.sort((a, b) => b.at - a.at);
-    // Back-to-back visits of the same pane read as one.
-    items = items.filter((e, i) => !(e.kind === "visit" && items[i - 1]?.kind === "visit" && items[i - 1].pane === e.pane && e.pane));
-    items = items.slice(0, MAX).map((e) => ({ ...e, live: liveOf(e, world) }));
-    this.items = items;
-    if (this.cursor >= items.length) this.cursor = items.length - 1;
+    return withRenderSnapshot(() => {
+      const t = theme();
+      takeFocus(this, cx, props()?.slot ?? "ob-recent", this.handle, () => { this.kbd = true; if (this.cursor < 0 && this.items.length) this.cursor = 0; });
+      const now = Date.now();
+      const sp = spaces(), ps = panes();
+      const ag = agents();
+      const tmap = terminalsByAddress();
+      const effAgents = ag.map((a) => ({ ...a, status: effectiveStatus(a.status, a.address, tmap) }));
+      const effPanes = ps.map((p) => (p.terminal ? { ...p, status: effectiveStatus(p.status, p.terminal, tmap) } : p));
+      const placed = placedTerminals(ps);
+      this.track(effAgents, placed, now, sp);
+      this.mainAddrs = new Set(mainAgents(ag, placed).map((a) => a.address));
+      const world = { spaces: sp, panes: effPanes, agents: effAgents, mains: [...this.mainAddrs] };
+      let items = [...this.visits(now, sp, ps), ...this.events.filter((e) => e.kind === "agent")].filter((e) => e.at > this.clearedAt);
+      items.sort((a, b) => b.at - a.at);
+      // Back-to-back visits of the same pane read as one.
+      items = items.filter((e, i) => !(e.kind === "visit" && items[i - 1]?.kind === "visit" && items[i - 1].pane === e.pane && e.pane));
+      items = items.slice(0, MAX).map((e) => ({ ...e, live: liveOf(e, world) }));
+      this.items = items;
+      if (this.cursor >= items.length) this.cursor = items.length - 1;
 
-    const today = dayStart(now), yesterday = today - 86400000;
-    const sections = [["Today", (x) => x >= today], ["Yesterday", (x) => x >= yesterday && x < today], ["Earlier", (x) => x < yesterday]];
-    const rows = [];
-    this.rowIndex = new Map();
-    const compact = this.w < 220;
-    for (const [title, test] of sections) {
-      const mine = items.map((e, i) => [e, i]).filter(([e]) => test(e.at));
-      if (!mine.length) continue;
-      rows.push(sectionHeader({ id: `sec-${title}`, title: title.toUpperCase(), count: mine.length }));
-      for (const [e, i] of mine) {
-        this.rowIndex.set(i, rows.length);
-        rows.push(this.row(e, i, t, now, compact, title !== "Today"));
+      const today = dayStart(now), yesterday = today - 86400000;
+      const sections = [["Today", (x) => x >= today], ["Yesterday", (x) => x >= yesterday && x < today], ["Earlier", (x) => x < yesterday]];
+      const rows = [];
+      this.rowIndex = new Map();
+      const compact = this.w < 220;
+      for (const [title, test] of sections) {
+        const mine = items.map((e, i) => [e, i]).filter(([e]) => test(e.at));
+        if (!mine.length) continue;
+        rows.push(sectionHeader({ id: `sec-${title}`, title: title.toUpperCase(), count: mine.length }));
+        for (const [e, i] of mine) {
+          this.rowIndex.set(i, rows.length);
+          rows.push(this.row(e, i, t, now, compact, title !== "Today"));
+        }
       }
-    }
-    const body = items.length
-      ? div().relative().flex_1().min_h(0)
-        .child(v_flex().id("list").size_full().px(4).pb(10).overflow_y_scroll().track_scroll(this.scroll).children(rows))
-        .child(Scrollbar.vertical("list").absolute().inset_0())
-      : emptyState({ icon: "history", title: "Nothing yet", body: "Tabs and sessions you visit, and agents that finish or need you, show up here." });
-    return v_flex().id("root").track_focus(this.handle).size_full().min_h(0).bg(t.chrome).text_size(S.text)
-      .on_size_change((s, cx) => { const w = s.width / (settings().zoom ?? 1); if (Math.abs(w - this.w) > 1) { this.w = w; cx.notify(); } })
-      .on_key_down((e, cx) => {
-        if (e.key === "down") this.step(1);
-        else if (e.key === "up") this.step(-1);
-        else if (e.key === "enter") { if (this.items[this.cursor]) this.open(this.items[this.cursor]); }
-        else if (e.key === "escape") this.kbd = false;
-        else return;
-        cx.stop_propagation(); cx.notify();
-      })
-      .child(h_flex().h(28).flex_none().pl(S.pad + 4).pr(S.pad).items_center().text_size(S.textXs).text_color(t.dim)
-        .child(div().flex_1().min_w(0).truncate().child(items.length ? `${items.length} event${items.length === 1 ? "" : "s"}` : ""))
-        .child(iconButton({ id: "tb-clear", icon: "trash", size: 22, iconSize: S.iconSm, tip: "Clear the timeline", disabled: !items.length, onClick: (_e, cx) => { this.command("clear"); cx.notify(); } })))
-      .child(body);
+      const body = items.length
+        ? div().relative().flex_1().min_h(0)
+          .child(v_flex().id("list").size_full().px(4).pb(10).overflow_y_scroll().track_scroll(this.scroll).children(rows))
+          .child(Scrollbar.vertical("list").absolute().inset_0())
+        : emptyState({ icon: "history", title: "Nothing yet", body: "Tabs and sessions you visit, and agents that finish or need you, show up here." });
+      return v_flex().id("root").track_focus(this.handle).size_full().min_h(0).bg(t.chrome).text_size(S.text)
+        .on_size_change((s, cx) => { const w = s.width / (settings().zoom ?? 1); if (Math.abs(w - this.w) > 1) { this.w = w; cx.notify(); } })
+        .on_key_down((e, cx) => {
+          if (e.key === "down") this.step(1);
+          else if (e.key === "up") this.step(-1);
+          else if (e.key === "enter") { if (this.items[this.cursor]) this.open(this.items[this.cursor]); }
+          else if (e.key === "escape") this.kbd = false;
+          else return;
+          cx.stop_propagation(); cx.notify();
+        })
+        .child(h_flex().h(28).flex_none().pl(S.pad + 4).pr(S.pad).items_center().text_size(S.textXs).text_color(t.dim)
+          .child(div().flex_1().min_w(0).truncate().child(items.length ? `${items.length} event${items.length === 1 ? "" : "s"}` : ""))
+          .child(iconButton({ id: "tb-clear", icon: "trash", size: 22, iconSize: S.iconSm, tip: "Clear the timeline", disabled: !items.length, onClick: (_e, cx) => { this.command("clear"); cx.notify(); } })))
+        .child(body);
+    });
   }
 
   row(e, i, t, now, compact, showClock) {

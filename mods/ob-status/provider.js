@@ -170,91 +170,334 @@ function buildSearchGroups(sources, results, query, opts = {}) {
 
 export function makeProvider({ feed, exec, readTextFile, appHome }) {
   const cache = { scan: null, scanProviders: null, readers: new Map(), quotas: new Map() };
+  const EMPTY = Object.freeze([]);
+  let activeSnap = null;
   const rawFeed = () => (typeof feed === "function" ? feed() : null);
   const providersDir = () => `${typeof appHome === "function" ? appHome() : ""}/mods/ob-feed/providers`;
 
+  function normProviderMeta(id, m) {
+    const caps = Array.isArray(m.caps) ? [...m.caps] : [];
+    return {
+      id,
+      name: m.name ?? id,
+      noun: m.noun ?? m.name ?? id,
+      caps,
+    };
+  }
+
+  function withCan(meta) {
+    return meta ? { ...meta, can: (cap) => meta.caps.includes(cap) } : null;
+  }
+
+  function buildProviderMap(f) {
+    const map = new Map();
+    const raw = f?.providers;
+    if (!raw) return map;
+    if (Array.isArray(raw)) {
+      for (const m of raw) {
+        if (m && typeof m === "object" && m.id) map.set(m.id, withCan(normProviderMeta(m.id, m)));
+      }
+    } else if (typeof raw === "object") {
+      for (const [id, m] of Object.entries(raw)) {
+        if (m && typeof m === "object") map.set(id, withCan(normProviderMeta(id, m)));
+      }
+    }
+    return map;
+  }
+
+  function lookupProvider(f, id) {
+    const raw = f?.providers;
+    if (!raw || !id) return null;
+    if (Array.isArray(raw)) {
+      const m = raw.find((x) => x && typeof x === "object" && x.id === id);
+      return m ? withCan(normProviderMeta(m.id, m)) : null;
+    }
+    if (typeof raw === "object" && Object.prototype.hasOwnProperty.call(raw, id)) {
+      const m = raw[id];
+      return m && typeof m === "object" ? withCan(normProviderMeta(id, m)) : null;
+    }
+    return null;
+  }
+
+  function buildSessionEntry(address, info, p) {
+    if (!info || typeof info !== "object") return null;
+    const pid = info.provider ?? null;
+    const sess = info.session ?? null;
+    const txRaw = info.transcript ?? (looksLikePath(sess) ? sess : null);
+    const transcript = p && !p.can("transcript") ? null : txRaw;
+    const prompts = p?.can("prompts") && Array.isArray(info.turns)
+      ? info.turns
+          .filter((t) => t && typeof t === "object" && typeof t.text === "string" && t.text.trim())
+          .map((t) => ({
+            step: typeof t.step === "number" && Number.isFinite(t.step) ? t.step : null,
+            text: t.text.trim(),
+            full: typeof t.full === "string" && t.full.trim() ? t.full.trim() : t.text.trim(),
+            ts: t.ts ?? null,
+          }))
+      : [];
+    const title = info.title ?? info.name ?? null;
+    const scheduled = typeof info.scheduled === "number" && Number.isFinite(info.scheduled) && info.scheduled > 0
+      ? Math.floor(info.scheduled)
+      : 0;
+    return {
+      address,
+      machine: info.machine !== undefined ? normMachine(info.machine) : machineOfAddr(address),
+      provider: pid,
+      title,
+      name: title,
+      model: info.model ?? null,
+      session: sess,
+      transcript,
+      prompts,
+      scheduled,
+      lastTool: info.lastTool ?? null,
+      pid: info.pid ?? null,
+      cwd: info.cwd ?? null,
+      sessionGuess: Boolean(info.sessionGuess),
+      updatedAt: info.updatedAt ?? null,
+    };
+  }
+
+  function buildRunEntry(r, p) {
+    const machine = normMachine(r.machine);
+    const parent = r.parent ?? null;
+    const pid = r.provider ?? null;
+    const steps = Array.isArray(r.steps) ? r.steps : [];
+    const cur = activeRunStep(r);
+    const lt = cur?.tools?.[cur.tools.length - 1];
+    const txRaw = cur?.session || cur?.transcript || steps.map((s) => s?.session || s?.transcript).find(Boolean) || null;
+    const live = Boolean(r.live);
+    const ended = r.ended !== undefined ? Boolean(r.ended) : Boolean(!live && r.state !== "running" && r.state !== "queued");
+    const at = live ? (r.lastUpdate ?? r.startedAt ?? 0) : (r.endedAt ?? r.lastUpdate ?? r.startedAt ?? 0);
+    return {
+      kind: "run",
+      key: r.key,
+      machine,
+      parent,
+      provider: pid,
+      id: r.id ?? r.key,
+      short: r.short ?? String(r.id ?? "").slice(0, 8),
+      mode: r.mode ?? null,
+      title: runTitleFor(r, p?.noun),
+      state: r.state ?? (live ? "running" : "done"),
+      live,
+      ended,
+      at,
+      startedAt: r.startedAt ?? null,
+      endedAt: r.endedAt ?? null,
+      lastUpdate: r.lastUpdate ?? null,
+      transcript: p && !p.can("transcript") ? null : txRaw,
+      lastTool: lt ? { tool: lt.tool, args: lt.args ?? "" } : null,
+      cwd: r.cwd ?? null,
+      parentGuess: r.parentGuess ?? null,
+      parentSession: r.parentSession ?? null,
+      tokens: r.tokens ?? null,
+      cost: r.cost ?? null,
+      turns: r.turns ?? null,
+      toolCount: r.toolCount ?? null,
+      error: r.error ?? null,
+      log: r.log ?? null,
+      dir: r.dir ?? null,
+      currentStep: r.currentStep ?? null,
+      steps,
+    };
+  }
+
+  function buildAgentEntry(c, p) {
+    const machine = normMachine(c.machine);
+    const parent = c.parent ?? null;
+    const pid = c.provider ?? null;
+    const live = Boolean(c.live);
+    const ended = Boolean(c.ended);
+    return {
+      kind: "agent",
+      key: c.key,
+      machine,
+      parent,
+      provider: pid,
+      id: c.id,
+      title: c.title || c.desc || c.type || p?.noun || "agent",
+      type: c.type ?? null,
+      desc: c.desc ?? null,
+      model: c.model ?? null,
+      state: c.state ?? (live ? "working" : (ended ? "ok" : null)),
+      live,
+      ended,
+      at: c.at ?? c.updatedAt ?? 0,
+      updatedAt: c.updatedAt ?? null,
+      transcript: p && !p.can("transcript") ? null : (c.transcript ?? null),
+      lastTool: c.lastTool ?? null,
+      outTokens: c.outTokens ?? null,
+      toolCount: c.toolCount ?? null,
+      turns: c.turns ?? null,
+    };
+  }
+
+  function snapshot(feedObj) {
+    const f = feedObj !== undefined ? feedObj : rawFeed();
+    let provMap = null;
+    let listCache = null;
+    const sessCache = new Map();
+    let allSessions = null;
+    let subIndex = null;
+
+    const getProvMap = () => {
+      if (!provMap) provMap = buildProviderMap(f);
+      return provMap;
+    };
+
+    const sList = () => {
+      if (!listCache) {
+        listCache = [];
+        for (const p of getProvMap().values()) {
+          listCache.push({ id: p.id, name: p.name, noun: p.noun, caps: [...p.caps] });
+        }
+      }
+      return listCache;
+    };
+
+    const sOf = (x) => {
+      if (!x) return null;
+      const id = typeof x === "string" ? x : (x.provider ?? null);
+      if (!id) return null;
+      return getProvMap().get(id) ?? null;
+    };
+
+    const sSession = (address) => {
+      if (!address) return null;
+      if (sessCache.has(address)) return sessCache.get(address);
+      const terms = f?.terms;
+      let val = null;
+      if (terms && typeof terms === "object" && Object.prototype.hasOwnProperty.call(terms, address)) {
+        const info = terms[address];
+        if (info && typeof info === "object") {
+          val = buildSessionEntry(address, info, info.provider ? getProvMap().get(info.provider) ?? null : null);
+        }
+      }
+      sessCache.set(address, val);
+      return val;
+    };
+
+    const sSessions = () => {
+      if (!allSessions) {
+        allSessions = [];
+        const terms = f?.terms;
+        if (terms && typeof terms === "object") {
+          for (const address of Object.keys(terms)) {
+            const entry = sSession(address);
+            if (entry) allSessions.push(entry);
+          }
+        }
+      }
+      return allSessions;
+    };
+
+    const getSubIndex = () => {
+      if (!subIndex) {
+        const all = [];
+        const byParent = new Map();
+        const byMachine = new Map();
+        const pm = getProvMap();
+        const add = (entry) => {
+          all.push(entry);
+          let plist = byParent.get(entry.parent);
+          if (!plist) { plist = []; byParent.set(entry.parent, plist); }
+          plist.push(entry);
+          let mlist = byMachine.get(entry.machine);
+          if (!mlist) { mlist = []; byMachine.set(entry.machine, mlist); }
+          mlist.push(entry);
+        };
+        for (const r of f?.runs ?? []) {
+          if (!r || typeof r !== "object") continue;
+          add(buildRunEntry(r, r.provider ? pm.get(r.provider) ?? null : null));
+        }
+        for (const c of f?.subagents ?? []) {
+          if (!c || typeof c !== "object") continue;
+          add(buildAgentEntry(c, c.provider ? pm.get(c.provider) ?? null : null));
+        }
+        subIndex = { all, byParent, byMachine };
+      }
+      return subIndex;
+    };
+
+    const sSubagents = (filter = {}) => {
+      if (!f) return EMPTY;
+      const idx = getSubIndex();
+      const hasParent = filter && Object.prototype.hasOwnProperty.call(filter, "parent") && filter.parent !== undefined;
+      const hasMachine = filter && Object.prototype.hasOwnProperty.call(filter, "machine") && filter.machine !== undefined;
+      if (!hasParent && !hasMachine) return idx.all;
+      if (hasParent && !hasMachine) return idx.byParent.get(filter.parent) ?? EMPTY;
+      const wantMachine = normMachine(filter.machine);
+      if (!hasParent) return idx.byMachine.get(wantMachine) ?? EMPTY;
+      const list = idx.byParent.get(filter.parent);
+      return list ? list.filter((x) => x.machine === wantMachine) : EMPTY;
+    };
+
+    return { feed: f, list: sList, of: sOf, sessions: sSessions, session: sSession, subagents: sSubagents };
+  }
+
+  function withSnapshot(fn, feedObj) {
+    if (activeSnap) return fn(activeSnap);
+    const snap = snapshot(feedObj);
+    activeSnap = snap;
+    try {
+      return fn(snap);
+    } finally {
+      activeSnap = null;
+    }
+  }
+
   function list() {
-    const raw = rawFeed()?.providers;
-    if (!raw) return [];
-    const items = Array.isArray(raw)
-      ? raw.filter((m) => m && typeof m === "object" && m.id)
-      : Object.entries(raw)
-          .filter(([, m]) => m && typeof m === "object")
-          .map(([id, m]) => ({ id, ...m }));
-    return items.map((m) => ({
-      id: m.id,
-      name: m.name ?? m.id,
-      noun: m.noun ?? m.name ?? m.id,
-      caps: Array.isArray(m.caps) ? [...m.caps] : [],
-    }));
+    if (activeSnap) return activeSnap.list();
+    const out = [];
+    for (const p of buildProviderMap(rawFeed()).values()) {
+      out.push({ id: p.id, name: p.name, noun: p.noun, caps: [...p.caps] });
+    }
+    return out;
   }
 
   function of(x) {
+    if (activeSnap) return activeSnap.of(x);
     if (!x) return null;
     const id = typeof x === "string" ? x : (x.provider ?? null);
     if (!id) return null;
-    const m = list().find((p) => p.id === id) ?? null;
-    if (!m) return null;
-    return { ...m, can: (cap) => m.caps.includes(cap) };
+    return lookupProvider(rawFeed(), id);
   }
 
   function sessions() {
-    const terms = rawFeed()?.terms;
+    if (activeSnap) return activeSnap.sessions();
+    const f = rawFeed();
+    const terms = f?.terms;
     if (!terms || typeof terms !== "object") return [];
+    const pm = buildProviderMap(f);
     const out = [];
     for (const [address, info] of Object.entries(terms)) {
       if (!info || typeof info !== "object") continue;
-      const pid = info.provider ?? null;
-      const p = of(pid);
-      const sess = info.session ?? null;
-      const txRaw = info.transcript ?? (looksLikePath(sess) ? sess : null);
-      const transcript = p && !p.can("transcript") ? null : txRaw;
-      const prompts = p?.can("prompts") && Array.isArray(info.turns)
-        ? info.turns
-            .filter((t) => t && typeof t === "object" && typeof t.text === "string" && t.text.trim())
-            .map((t) => ({
-              step: typeof t.step === "number" && Number.isFinite(t.step) ? t.step : null,
-              text: t.text.trim(),
-              full: typeof t.full === "string" && t.full.trim() ? t.full.trim() : t.text.trim(),
-              ts: t.ts ?? null,
-            }))
-        : [];
-      const title = info.title ?? info.name ?? null;
-      const scheduled = typeof info.scheduled === "number" && Number.isFinite(info.scheduled) && info.scheduled > 0
-        ? Math.floor(info.scheduled)
-        : 0;
-      out.push({
-        address,
-        machine: info.machine !== undefined ? normMachine(info.machine) : machineOfAddr(address),
-        provider: pid,
-        title,
-        name: title,
-        model: info.model ?? null,
-        session: sess,
-        transcript,
-        prompts,
-        scheduled,
-        lastTool: info.lastTool ?? null,
-        pid: info.pid ?? null,
-        cwd: info.cwd ?? null,
-        sessionGuess: Boolean(info.sessionGuess),
-        updatedAt: info.updatedAt ?? null,
-      });
+      const entry = buildSessionEntry(address, info, info.provider ? pm.get(info.provider) ?? null : null);
+      if (entry) out.push(entry);
     }
     return out;
   }
 
   function session(address) {
+    if (activeSnap) return activeSnap.session(address);
     if (!address) return null;
-    return sessions().find((s) => s.address === address) ?? null;
+    const f = rawFeed();
+    const terms = f?.terms;
+    if (!terms || typeof terms !== "object" || !Object.prototype.hasOwnProperty.call(terms, address)) return null;
+    const info = terms[address];
+    if (!info || typeof info !== "object") return null;
+    return buildSessionEntry(address, info, info.provider ? lookupProvider(f, info.provider) : null);
   }
 
   function subagents(filter = {}) {
+    if (activeSnap) return activeSnap.subagents(filter);
     const f = rawFeed();
     if (!f) return [];
     const hasParent = filter && Object.prototype.hasOwnProperty.call(filter, "parent") && filter.parent !== undefined;
     const hasMachine = filter && Object.prototype.hasOwnProperty.call(filter, "machine") && filter.machine !== undefined;
     const wantMachine = hasMachine ? normMachine(filter.machine) : undefined;
+    const pm = buildProviderMap(f);
     const out = [];
 
     for (const r of f.runs ?? []) {
@@ -263,47 +506,7 @@ export function makeProvider({ feed, exec, readTextFile, appHome }) {
       const parent = r.parent ?? null;
       if (hasParent && parent !== filter.parent) continue;
       if (hasMachine && machine !== wantMachine) continue;
-      const pid = r.provider ?? null;
-      const p = of(pid);
-      const steps = Array.isArray(r.steps) ? r.steps : [];
-      const cur = activeRunStep(r);
-      const lt = cur?.tools?.[cur.tools.length - 1];
-      const txRaw = cur?.session || cur?.transcript || steps.map((s) => s?.session || s?.transcript).find(Boolean) || null;
-      const live = Boolean(r.live);
-      const ended = r.ended !== undefined ? Boolean(r.ended) : Boolean(!live && r.state !== "running" && r.state !== "queued");
-      const at = live ? (r.lastUpdate ?? r.startedAt ?? 0) : (r.endedAt ?? r.lastUpdate ?? r.startedAt ?? 0);
-      out.push({
-        kind: "run",
-        key: r.key,
-        machine,
-        parent,
-        provider: pid,
-        id: r.id ?? r.key,
-        short: r.short ?? String(r.id ?? "").slice(0, 8),
-        mode: r.mode ?? null,
-        title: runTitleFor(r, p?.noun),
-        state: r.state ?? (live ? "running" : "done"),
-        live,
-        ended,
-        at,
-        startedAt: r.startedAt ?? null,
-        endedAt: r.endedAt ?? null,
-        lastUpdate: r.lastUpdate ?? null,
-        transcript: p && !p.can("transcript") ? null : txRaw,
-        lastTool: lt ? { tool: lt.tool, args: lt.args ?? "" } : null,
-        cwd: r.cwd ?? null,
-        parentGuess: r.parentGuess ?? null,
-        parentSession: r.parentSession ?? null,
-        tokens: r.tokens ?? null,
-        cost: r.cost ?? null,
-        turns: r.turns ?? null,
-        toolCount: r.toolCount ?? null,
-        error: r.error ?? null,
-        log: r.log ?? null,
-        dir: r.dir ?? null,
-        currentStep: r.currentStep ?? null,
-        steps,
-      });
+      out.push(buildRunEntry(r, r.provider ? pm.get(r.provider) ?? null : null));
     }
 
     for (const c of f.subagents ?? []) {
@@ -312,32 +515,7 @@ export function makeProvider({ feed, exec, readTextFile, appHome }) {
       const parent = c.parent ?? null;
       if (hasParent && parent !== filter.parent) continue;
       if (hasMachine && machine !== wantMachine) continue;
-      const pid = c.provider ?? null;
-      const p = of(pid);
-      const live = Boolean(c.live);
-      const ended = Boolean(c.ended);
-      out.push({
-        kind: "agent",
-        key: c.key,
-        machine,
-        parent,
-        provider: pid,
-        id: c.id,
-        title: c.title || c.desc || c.type || p?.noun || "agent",
-        type: c.type ?? null,
-        desc: c.desc ?? null,
-        model: c.model ?? null,
-        state: c.state ?? (live ? "working" : (ended ? "ok" : null)),
-        live,
-        ended,
-        at: c.at ?? c.updatedAt ?? 0,
-        updatedAt: c.updatedAt ?? null,
-        transcript: p && !p.can("transcript") ? null : (c.transcript ?? null),
-        lastTool: c.lastTool ?? null,
-        outTokens: c.outTokens ?? null,
-        toolCount: c.toolCount ?? null,
-        turns: c.turns ?? null,
-      });
+      out.push(buildAgentEntry(c, c.provider ? pm.get(c.provider) ?? null : null));
     }
     return out;
   }
@@ -722,5 +900,5 @@ export function makeProvider({ feed, exec, readTextFile, appHome }) {
     cache.quotas.clear();
   }
 
-  return { list, of, sessions, session, subagents, transcript, usage, search, quota, scan, dropCache };
+  return { list, of, sessions, session, subagents, snapshot, withSnapshot, transcript, usage, search, quota, scan, dropCache };
 }

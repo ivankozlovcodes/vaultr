@@ -16,7 +16,7 @@ import {
   S, tc, alpha, icon, iconButton, badge, statusMark, normStatus, effectiveStatus, terminalsByAddress, sectionHeader, emptyState, programIcon, feed,
   provider, machineLabel, machineOf, ago, dur, tilde, takeFocus, isShown, openView,
   feedLine, parentAddrOf, tabLabel,
-  splitCmd, lsGet, lsSet, locateCommand,
+  splitCmd, lsGet, lsSet, locateCommand, withRenderSnapshot,
 } from "./kit.js";
 import { summarize, usageLines, subagentsLine } from "./usage.js";
 import { MONO, sessionOf, inspected, inspect, revealTerminal, allSubagents, hcChildren, openViewer, copied } from "./obc.js";
@@ -194,144 +194,146 @@ export default class Props extends View {
   }
 
   render(cx) {
-    const t = tc();
-    takeFocus(this, cx, props()?.slot ?? "ob-props", this.handle, (_cx, intent) => { if (intent?.startsWith("term:")) inspect(intent.slice(5)); });
-    const { address, pinned } = inspected();
-    if (address !== this.lastTarget) { this.lastTarget = address; if (address) cx.timer.after(0, (cx) => { this.fetch(address, cx); this.fetchUsage(address, cx); }); }
-    const root = v_flex().id("root").track_focus(this.handle).size_full().min_h(0).bg(t.chrome).text_color(t.foreground)
-      .on_size_change((s, cx) => { const w = s.width / (settings().zoom || 1); if (Math.abs(w - this.w) > 1) { this.w = w; cx.notify(); } });
-    const ps = panes(), sp = spaces();
-    const s = address ? sessionOf(address, ps, sp) : null;
-    if (!s) {
-      // A mod pane (or nothing) has the focus: pane facts only.
-      const f = focused();
-      const p = f?.pane ? ps.find((x) => x.pane === f.pane) : null;
-      if (!p) return root.child(emptyState({ icon: "info", title: "Nothing to show", body: "Focus a pane or a session to see its properties." }));
-      const space = sp.find((x) => x.id === f.space);
-      const tab = space?.tabs.find((x) => x.id === p.tab);
+    return withRenderSnapshot(() => {
+      const t = tc();
+      takeFocus(this, cx, props()?.slot ?? "ob-props", this.handle, (_cx, intent) => { if (intent?.startsWith("term:")) inspect(intent.slice(5)); });
+      const { address, pinned } = inspected();
+      if (address !== this.lastTarget) { this.lastTarget = address; if (address) cx.timer.after(0, (cx) => { this.fetch(address, cx); this.fetchUsage(address, cx); }); }
+      const root = v_flex().id("root").track_focus(this.handle).size_full().min_h(0).bg(t.chrome).text_color(t.foreground)
+        .on_size_change((s, cx) => { const w = s.width / (settings().zoom || 1); if (Math.abs(w - this.w) > 1) { this.w = w; cx.notify(); } });
+      const ps = panes(), sp = spaces();
+      const s = address ? sessionOf(address, ps, sp) : null;
+      if (!s) {
+        // A mod pane (or nothing) has the focus: pane facts only.
+        const f = focused();
+        const p = f?.pane ? ps.find((x) => x.pane === f.pane) : null;
+        if (!p) return root.child(emptyState({ icon: "info", title: "Nothing to show", body: "Focus a pane or a session to see its properties." }));
+        const space = sp.find((x) => x.id === f.space);
+        const tab = space?.tabs.find((x) => x.id === p.tab);
+        const rows = [];
+        this.section(t, rows, "pane", "PANE", null, [
+          this.kv(t, "mod", "Mod", p.mod ?? p.program?.name ?? "—", { mono: true }),
+          this.kv(t, "title", "Title", p.title || "—"),
+          this.kv(t, "pane", "Pane id", p.pane, { mono: true, copy: p.pane }),
+          this.kv(t, "space", "Space", space?.name ?? "—", { dragPath: space?.folder ?? null, dragOn: space?.machine ?? null }),
+          this.kv(t, "tab", "Tab", tab?.name ?? "—"),
+          this.kv(t, "machine", "Machine", machineLabel(space?.machine ?? null)),
+        ]);
+        return root.child(this.header(t, { label: p.title || p.mod || "Pane", program: p.program, machine: space?.machine ?? null, address: p.pane }, false)).child(div().h(1).bg(t.border)).child(v_flex().p(4).children(rows));
+      }
+      const x = this.extra[address] ?? {};
+      const term = s.term ?? {};
+      const now = Date.now();
       const rows = [];
-      this.section(t, rows, "pane", "PANE", null, [
-        this.kv(t, "mod", "Mod", p.mod ?? p.program?.name ?? "—", { mono: true }),
-        this.kv(t, "title", "Title", p.title || "—"),
-        this.kv(t, "pane", "Pane id", p.pane, { mono: true, copy: p.pane }),
-        this.kv(t, "space", "Space", space?.name ?? "—", { dragPath: space?.folder ?? null, dragOn: space?.machine ?? null }),
-        this.kv(t, "tab", "Tab", tab?.name ?? "—"),
-        this.kv(t, "machine", "Machine", machineLabel(space?.machine ?? null)),
+      const st = s.status;
+      const stMs = x.status_ms ?? null;
+      const rep = term.report ?? x.status ?? null;
+      this.section(t, rows, "session", "SESSION", null, [
+        this.kv(t, "program", "Program", s.program?.name ?? term.program?.name ?? "—", { lead: programIcon(s.program, S.iconSm) }),
+        this.kv(t, "status", "Status", st ? `${WORD[st] ?? st}${stMs ? ` · ${ago(stMs, now)}${ago(stMs, now) === "now" ? "" : " ago"}` : ""}` : "No status", { lead: statusMark(st, 12), color: st ? t[normStatus(st)] ?? t.foreground : t.dim,
+          after: [st === "blocked" && this.w >= 220 ? h_flex().px(6).h(18).rounded(5).bg(alpha(t.blocked, 0.15)).text_size(10.5).font_semibold().text_color(t.blocked).items_center().child("Needs you") : null] }),
+        this.kv(t, "app", "Agent", rep?.app ?? s.agent?.app ?? "—"),
+        term.title || x.title ? this.kv(t, "title", "Title", term.title || x.title, { copy: "title" }) : null,
+        term.turn != null || x.turn != null ? this.kv(t, "turn", "Turn", String(term.turn ?? x.turn)) : null,
+        rep?.msg ? this.kv(t, "msg", "Message", rep.msg) : null,
       ]);
-      return root.child(this.header(t, { label: p.title || p.mod || "Pane", program: p.program, machine: space?.machine ?? null, address: p.pane }, false)).child(div().h(1).bg(t.border)).child(v_flex().p(4).children(rows));
-    }
-    const x = this.extra[address] ?? {};
-    const term = s.term ?? {};
-    const now = Date.now();
-    const rows = [];
-    const st = s.status;
-    const stMs = x.status_ms ?? null;
-    const rep = term.report ?? x.status ?? null;
-    this.section(t, rows, "session", "SESSION", null, [
-      this.kv(t, "program", "Program", s.program?.name ?? term.program?.name ?? "—", { lead: programIcon(s.program, S.iconSm) }),
-      this.kv(t, "status", "Status", st ? `${WORD[st] ?? st}${stMs ? ` · ${ago(stMs, now)}${ago(stMs, now) === "now" ? "" : " ago"}` : ""}` : "No status", { lead: statusMark(st, 12), color: st ? t[normStatus(st)] ?? t.foreground : t.dim,
-        after: [st === "blocked" && this.w >= 220 ? h_flex().px(6).h(18).rounded(5).bg(alpha(t.blocked, 0.15)).text_size(10.5).font_semibold().text_color(t.blocked).items_center().child("Needs you") : null] }),
-      this.kv(t, "app", "Agent", rep?.app ?? s.agent?.app ?? "—"),
-      term.title || x.title ? this.kv(t, "title", "Title", term.title || x.title, { copy: "title" }) : null,
-      term.turn != null || x.turn != null ? this.kv(t, "turn", "Turn", String(term.turn ?? x.turn)) : null,
-      rep?.msg ? this.kv(t, "msg", "Message", rep.msg) : null,
-    ]);
-    const machine = s.machine ?? s.space?.machine ?? null;
-    const cwd = s.pane?.cwd ?? term.cwd ?? x.cwd ?? null;
-    this.section(t, rows, "location", "LOCATION", null, [
-      this.kv(t, "machine", "Machine", machineLabel(s.machine), { lead: icon(s.machine ? "server" : "monitor", S.iconSm, t.muted) }),
-      this.kv(t, "space", "Space", s.space?.name ?? "—", { onClick: s.space ? () => run("space.select", { id: s.space.id }) : null, copy: s.space ? "space" : null, dragPath: s.space?.folder ?? null, dragOn: machine }),
-      this.kv(t, "tab", "Tab", s.tab ? tabLabel(s.tab, panes()) : "—", { onClick: s.tab ? () => { run("space.select", { id: s.space.id }); run("tab.select", { id: s.tab.id }); } : null }),
-      this.kv(t, "pane", "Pane", s.pane?.pane ?? "no pane", { mono: Boolean(s.pane), copy: s.pane ? "pane" : null, color: s.pane ? null : t.dim }),
-      this.kv(t, "cwd", "Folder", tilde(cwd) || "—", { copy: "cwd", tip: cwd ?? undefined, dragPath: cwd, dragOn: machine }),
-      s.pane?.branch ? this.kv(t, "branch", "Branch", s.pane.branch, { lead: icon("git-branch", S.iconSm, t.muted), copy: "branch" }) : null,
-    ]);
-    const fg = term.foreground ?? x.foreground;
-    const created = term.created_ms ?? x.created_ms;
-    this.section(t, rows, "process", "PROCESS", null, [
-      this.kv(t, "address", "Address", address, { mono: true, copy: "address" }),
-      this.kv(t, "pid", "PID", String(fg?.pid ?? term.pid ?? x.pid ?? "—"), { mono: true, copy: "pid", after: [fg?.name ? div().text_size(S.textXs).text_color(t.dim).child(fg.name) : null] }),
-      this.kv(t, "argv", "Running", (fg?.argv ?? term.argv ?? x.argv ?? []).join(" ") || "—", { mono: true, copy: "argv" }),
-      created ? this.kv(t, "created", "Started", `${ago(created, now)} ago`, { tip: new Date(created).toLocaleString() }) : null,
-      created ? this.kv(t, "uptime", "Uptime", dur(now - created)) : null,
-      term.identity || x.identity ? this.kv(t, "identity", "Client", term.identity ?? x.identity) : null,
-      this.kv(t, "keep", "Kept", (term.keep ?? x.keep) ? "Yes, by its machine's core" : "No"),
-      term.cols ? this.kv(t, "size", "Size", `${term.cols} × ${term.rows}`, { mono: true }) : null,
-      x.error ? this.kv(t, "hcerr", "hc get", x.error, { color: t.blocked }) : null,
-    ]);
-    const labels = Object.entries(term.labels ?? x.labels ?? {});
-    if (labels.length) {
-      this.section(t, rows, "labels", "LABELS", labels.length, [
-        h_flex().id("labels").flex_none().flex_wrap().gap(4).px(S.pad + 4).py(4).children(labels.map(([k, v], i) => this.chip(t, `lab-${i}`, `${k}=${v}`))),
+      const machine = s.machine ?? s.space?.machine ?? null;
+      const cwd = s.pane?.cwd ?? term.cwd ?? x.cwd ?? null;
+      this.section(t, rows, "location", "LOCATION", null, [
+        this.kv(t, "machine", "Machine", machineLabel(s.machine), { lead: icon(s.machine ? "server" : "monitor", S.iconSm, t.muted) }),
+        this.kv(t, "space", "Space", s.space?.name ?? "—", { onClick: s.space ? () => run("space.select", { id: s.space.id }) : null, copy: s.space ? "space" : null, dragPath: s.space?.folder ?? null, dragOn: machine }),
+        this.kv(t, "tab", "Tab", s.tab ? tabLabel(s.tab, ps) : "—", { onClick: s.tab ? () => { run("space.select", { id: s.space.id }); run("tab.select", { id: s.tab.id }); } : null }),
+        this.kv(t, "pane", "Pane", s.pane?.pane ?? "no pane", { mono: Boolean(s.pane), copy: s.pane ? "pane" : null, color: s.pane ? null : t.dim }),
+        this.kv(t, "cwd", "Folder", tilde(cwd) || "—", { copy: "cwd", tip: cwd ?? undefined, dragPath: cwd, dragOn: machine }),
+        s.pane?.branch ? this.kv(t, "branch", "Branch", s.pane.branch, { lead: icon("git-branch", S.iconSm, t.muted), copy: "branch" }) : null,
       ]);
-    }
-    // Relations: parent, hc children, sub-agent runs, sub-agents.
-    const fterm = provider.session(address);
-    const parent = parentAddrOf(term) ?? x.parent ?? null;
-    const kids = hcChildren(address);
-    const { runs, agents: subAgents } = allSubagents({ parent: address });
-    const allSubs = [...runs, ...subAgents];
-    const subProviders = provider.list().filter((p) => p.caps.includes("subagents"));
-    const mapped = new Set(subProviders.map((p) => p.id));
-    const relSubs = [];
-    if (subProviders.length) {
-      for (const p of subProviders) {
-        const list = allSubs.filter((x) => x.provider === p.id);
-        const liveCount = list.filter((x) => x.live).length;
-        const unit = list.some((x) => x.kind === "run") ? "run" : "agent";
-        relSubs.push(this.kv(t, `sub-${p.id}`, `${p.noun}s`, list.length ? `${list.length} ${unit}${list.length === 1 ? "" : "s"}` : "None", {
-          color: list.length ? t.accent : t.dim,
-          onClick: list.length ? () => openView("ob-outline", `term:${address}`) : null,
-          after: [liveCount ? badge(`${liveCount} live`, "working") : null],
-          tip: list.length ? "Open in Outline" : undefined,
-        }));
+      const fg = term.foreground ?? x.foreground;
+      const created = term.created_ms ?? x.created_ms;
+      this.section(t, rows, "process", "PROCESS", null, [
+        this.kv(t, "address", "Address", address, { mono: true, copy: "address" }),
+        this.kv(t, "pid", "PID", String(fg?.pid ?? term.pid ?? x.pid ?? "—"), { mono: true, copy: "pid", after: [fg?.name ? div().text_size(S.textXs).text_color(t.dim).child(fg.name) : null] }),
+        this.kv(t, "argv", "Running", (fg?.argv ?? term.argv ?? x.argv ?? []).join(" ") || "—", { mono: true, copy: "argv" }),
+        created ? this.kv(t, "created", "Started", `${ago(created, now)} ago`, { tip: new Date(created).toLocaleString() }) : null,
+        created ? this.kv(t, "uptime", "Uptime", dur(now - created)) : null,
+        term.identity || x.identity ? this.kv(t, "identity", "Client", term.identity ?? x.identity) : null,
+        this.kv(t, "keep", "Kept", (term.keep ?? x.keep) ? "Yes, by its machine's core" : "No"),
+        term.cols ? this.kv(t, "size", "Size", `${term.cols} × ${term.rows}`, { mono: true }) : null,
+        x.error ? this.kv(t, "hcerr", "hc get", x.error, { color: t.blocked }) : null,
+      ]);
+      const labels = Object.entries(term.labels ?? x.labels ?? {});
+      if (labels.length) {
+        this.section(t, rows, "labels", "LABELS", labels.length, [
+          h_flex().id("labels").flex_none().flex_wrap().gap(4).px(S.pad + 4).py(4).children(labels.map(([k, v], i) => this.chip(t, `lab-${i}`, `${k}=${v}`))),
+        ]);
       }
-      const other = allSubs.filter((x) => !mapped.has(x.provider));
-      if (other.length) {
-        const liveOther = other.filter((x) => x.live).length;
-        relSubs.push(this.kv(t, "sub-other", "Other sub-agents", `${other.length} agent${other.length === 1 ? "" : "s"}`, {
-          color: t.accent,
-          onClick: () => openView("ob-outline", `term:${address}`),
-          after: [liveOther ? badge(`${liveOther} live`, "working") : null],
-          tip: "Open in Outline",
-        }));
+      // Relations: parent, hc children, sub-agent runs, sub-agents.
+      const fterm = provider.session(address);
+      const parent = parentAddrOf(term) ?? x.parent ?? null;
+      const kids = hcChildren(address);
+      const { runs, agents: subAgents } = allSubagents({ parent: address });
+      const allSubs = [...runs, ...subAgents];
+      const subProviders = provider.list().filter((p) => p.caps.includes("subagents"));
+      const mapped = new Set(subProviders.map((p) => p.id));
+      const relSubs = [];
+      if (subProviders.length) {
+        for (const p of subProviders) {
+          const list = allSubs.filter((x) => x.provider === p.id);
+          const liveCount = list.filter((x) => x.live).length;
+          const unit = list.some((x) => x.kind === "run") ? "run" : "agent";
+          relSubs.push(this.kv(t, `sub-${p.id}`, `${p.noun}s`, list.length ? `${list.length} ${unit}${list.length === 1 ? "" : "s"}` : "None", {
+            color: list.length ? t.accent : t.dim,
+            onClick: list.length ? () => openView("ob-outline", `term:${address}`) : null,
+            after: [liveCount ? badge(`${liveCount} live`, "working") : null],
+            tip: list.length ? "Open in Outline" : undefined,
+          }));
+        }
+        const other = allSubs.filter((x) => !mapped.has(x.provider));
+        if (other.length) {
+          const liveOther = other.filter((x) => x.live).length;
+          relSubs.push(this.kv(t, "sub-other", "Other sub-agents", `${other.length} agent${other.length === 1 ? "" : "s"}`, {
+            color: t.accent,
+            onClick: () => openView("ob-outline", `term:${address}`),
+            after: [liveOther ? badge(`${liveOther} live`, "working") : null],
+            tip: "Open in Outline",
+          }));
+        }
+      } else {
+        const liveRuns = runs.filter((r) => r.live).length, liveSub = subAgents.filter((c) => c.live).length;
+        relSubs.push(
+          this.kv(t, "runs", "Runs", runs.length ? `${runs.length} run${runs.length === 1 ? "" : "s"}` : "None", { color: runs.length ? t.accent : t.dim, onClick: runs.length ? () => openView("ob-outline", `term:${address}`) : null, after: [liveRuns ? badge(`${liveRuns} live`, "working") : null], tip: runs.length ? "Open in Outline" : undefined }),
+          this.kv(t, "subagents", "Sub-agents", subAgents.length ? `${subAgents.length} agent${subAgents.length === 1 ? "" : "s"}` : "None", { color: subAgents.length ? t.accent : t.dim, onClick: subAgents.length ? () => openView("ob-outline", `term:${address}`) : null, after: [liveSub ? badge(`${liveSub} live`, "working") : null], tip: subAgents.length ? "Open in Outline" : undefined }),
+        );
       }
-    } else {
-      const liveRuns = runs.filter((r) => r.live).length, liveSub = subAgents.filter((c) => c.live).length;
-      relSubs.push(
-        this.kv(t, "runs", "Runs", runs.length ? `${runs.length} run${runs.length === 1 ? "" : "s"}` : "None", { color: runs.length ? t.accent : t.dim, onClick: runs.length ? () => openView("ob-outline", `term:${address}`) : null, after: [liveRuns ? badge(`${liveRuns} live`, "working") : null], tip: runs.length ? "Open in Outline" : undefined }),
-        this.kv(t, "subagents", "Sub-agents", subAgents.length ? `${subAgents.length} agent${subAgents.length === 1 ? "" : "s"}` : "None", { color: subAgents.length ? t.accent : t.dim, onClick: subAgents.length ? () => openView("ob-outline", `term:${address}`) : null, after: [liveSub ? badge(`${liveSub} live`, "working") : null], tip: subAgents.length ? "Open in Outline" : undefined }),
-      );
-    }
-    const kidMap = kids.length ? terminalsByAddress() : null;
-    this.section(t, rows, "relations", "RELATIONS", null, [
-      this.kv(t, "parent", "Parent", parent ? sessionOf(parent)?.label ?? parent : "None", { color: parent ? t.accent : t.dim, onClick: parent ? () => revealTerminal(parent) : null, copy: parent ? "parent" : null, after: [parent ? div().text_size(S.textXs).text_color(t.dim).child(parent) : null] }),
-      ...kids.map((k, i) => {
-        const raw = typeof k.status === "string" ? k.status : k.status?.state ?? null;
-        const kst = k.address ? effectiveStatus(raw, k.address, kidMap) : raw;
-        return this.kv(t, `kid-${i}`, i === 0 ? "Terminals" : "", k.name || k.title || k.address, { lead: statusMark(kst, 11), color: t.accent, onClick: () => run("terminal.peek", { terminal: k.address }), tip: "Peek", after: [div().text_size(S.textXs).text_color(t.dim).child(k.address)] });
-      }),
-      ...relSubs,
-    ]);
-    if (this.transcriptOf(address)) this.usageSection(t, rows, address, subAgents, now);
-    if (fterm) {
-      const path = fterm.transcript ?? null;
-      this.section(t, rows, "file", "SESSION FILE", null, [
-        fterm.session && fterm.session !== path ? this.kv(t, "sid", "Session id", fterm.session, { mono: true, copy: fterm.session }) : null,
-        fterm.name ? this.kv(t, "sname", "Name", fterm.name) : null,
-        path ? this.kv(t, "path", "File", path.split("/").pop(), { mono: true, copy: path, tip: path, dragPath: path, dragOn: machine, after: [fterm.sessionGuess ? badge("guessed", "working") : null] }) : this.kv(t, "path", "File", "Not found", { color: t.dim }),
-        path ? h_flex().id("file-actions").flex_none().px(S.pad + 4).py(4).gap(6)
-          .child(this.button(t, "open-tx", "file-text", "Open transcript", () => this.openTranscript()))
-          .child(this.button(t, "copy-path", "copy", "Copy path", (_e, cx) => copied(cx, "path", path))) : null,
-        fterm.sessionGuess ? div().px(S.pad + 4).pb(4).text_size(S.textXs).text_color(t.dim).whitespace_normal().child("Guessed: the newest session file in this folder written since the agent started.") : null,
+      const kidMap = kids.length ? terminalsByAddress() : null;
+      this.section(t, rows, "relations", "RELATIONS", null, [
+        this.kv(t, "parent", "Parent", parent ? sessionOf(parent, ps, sp)?.label ?? parent : "None", { color: parent ? t.accent : t.dim, onClick: parent ? () => revealTerminal(parent) : null, copy: parent ? "parent" : null, after: [parent ? div().text_size(S.textXs).text_color(t.dim).child(parent) : null] }),
+        ...kids.map((k, i) => {
+          const raw = typeof k.status === "string" ? k.status : k.status?.state ?? null;
+          const kst = k.address ? effectiveStatus(raw, k.address, kidMap) : raw;
+          return this.kv(t, `kid-${i}`, i === 0 ? "Terminals" : "", k.name || k.title || k.address, { lead: statusMark(kst, 11), color: t.accent, onClick: () => run("terminal.peek", { terminal: k.address }), tip: "Peek", after: [div().text_size(S.textXs).text_color(t.dim).child(k.address)] });
+        }),
+        ...relSubs,
       ]);
-    }
-    return root
-      .child(this.header(t, s, pinned))
-      .child(div().h(1).flex_none().bg(t.border))
-      .child(div().id("plist-wrap").relative().flex_1().min_h(0)
-        .child(v_flex().id("plist").size_full().py(4).overflow_y_scroll().track_scroll(this.scroll).children(rows).child(div().h(8).flex_none()))
-        .child(Scrollbar.vertical("plist").absolute().inset_0()));
+      if (this.transcriptOf(address)) this.usageSection(t, rows, address, subAgents, now);
+      if (fterm) {
+        const path = fterm.transcript ?? null;
+        this.section(t, rows, "file", "SESSION FILE", null, [
+          fterm.session && fterm.session !== path ? this.kv(t, "sid", "Session id", fterm.session, { mono: true, copy: fterm.session }) : null,
+          fterm.name ? this.kv(t, "sname", "Name", fterm.name) : null,
+          path ? this.kv(t, "path", "File", path.split("/").pop(), { mono: true, copy: path, tip: path, dragPath: path, dragOn: machine, after: [fterm.sessionGuess ? badge("guessed", "working") : null] }) : this.kv(t, "path", "File", "Not found", { color: t.dim }),
+          path ? h_flex().id("file-actions").flex_none().px(S.pad + 4).py(4).gap(6)
+            .child(this.button(t, "open-tx", "file-text", "Open transcript", () => this.openTranscript()))
+            .child(this.button(t, "copy-path", "copy", "Copy path", (_e, cx) => copied(cx, "path", path))) : null,
+          fterm.sessionGuess ? div().px(S.pad + 4).pb(4).text_size(S.textXs).text_color(t.dim).whitespace_normal().child("Guessed: the newest session file in this folder written since the agent started.") : null,
+        ]);
+      }
+      return root
+        .child(this.header(t, s, pinned))
+        .child(div().h(1).flex_none().bg(t.border))
+        .child(div().id("plist-wrap").relative().flex_1().min_h(0)
+          .child(v_flex().id("plist").size_full().py(4).overflow_y_scroll().track_scroll(this.scroll).children(rows).child(div().h(8).flex_none()))
+          .child(Scrollbar.vertical("plist").absolute().inset_0()));
+    });
   }
 
   // Usage: the agent's tokens over its session (usage.js), and its subagents' output tokens from the feed.

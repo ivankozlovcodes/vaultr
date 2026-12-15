@@ -23,7 +23,7 @@ import {
   provider, bookmarks, VIEWS, findNode, current, chordParts, kbd,
   normHidden, isSpaceHidden, isTabHidden, patchHidden, updateHidden, getHidden, parentAddrOf,
   terminalsByAddress, agentAttention, effectiveStatus, tabAttention, spaceAttention, getDismissed,
-  lsGet, lsSet,
+  lsGet, lsSet, withRenderSnapshot,
 } from "./kit.js";
 import { commandRows, VAULTR_COMMANDS } from "./commands.js";
 import { switcherFuzzy } from "./fuzzy_match.js";
@@ -500,54 +500,56 @@ export default class Switcher extends View {
 
   // ---------------------------------------------------------------- render
   render(cx) {
-    const t = tc();
-    let sig = "";
-    try { sig = JSON.stringify(keys()); } catch { sig = ""; }
-    if (sig !== this.keysSig) {
-      const first = this.keysSig === "";
-      this.keysSig = sig;
-      if (!first) cx.timer.after(0, (cx) => this.bindKeys(cx));
-    }
-    const rows = this.rows();
-    const picks = this.picks(rows);
-    this.at = Math.max(0, Math.min(this.at, picks.length - 1));
-    const sel = picks[this.at];
-    const zoom = settings().zoom || 1;
-    let vh = 900;
-    try { vh = globalThis.window?.viewport_size?.()?.height ?? vh; } catch { /* no window */ }
-    // The popup may be 72% of the window tall; the list gets what the input and footer leave.
-    const listMax = Math.max(4 * ROW_H, Math.floor((vh * 0.72) / zoom) - 56 - 40 - (this.mode === "move" ? 34 : 0) - 8);
-    const contentH = rows.reduce((h, r) => h + (r.head ? HEAD_H : ROW_H), 8);
-    const listH = Math.min(listMax, contentH);
-    const tab = current().tab;
-    const tabName = tab ? tabLabel(tab, panes() ?? []) : "";
-    return v_flex().id("root").key_context("ObSwitcher").track_focus(this.handle).w_full().min_h(0).bg(t.popover).text_color(t.foreground)
-      .on_size_change((s, cx) => { const w = s.width / zoom; if (Math.abs(w - this.width) > 1) { this.width = w; cx.notify(); } })
-      .on_action("ob_switcher.escape", () => this.close())
-      .on_action("ob_switcher.down", (_e, cx) => { this.move(1); cx.notify(); })
-      .on_action("ob_switcher.up", (_e, cx) => { this.move(-1); cx.notify(); })
-      .on_action("ob_switcher.pagedown", (_e, cx) => { this.move(8); cx.notify(); })
-      .on_action("ob_switcher.pageup", (_e, cx) => { this.move(-8); cx.notify(); })
-      .on_action("ob_switcher.tab", (_e, cx) => { if (this.mode !== "move") { this.cycleMode(1); cx.notify(); } })
-      .on_action("ob_switcher.shift_tab", (_e, cx) => { if (this.mode !== "move") { this.cycleMode(-1); cx.notify(); } })
-      .on_action("ob_switcher.open", (_e, cx) => this.accept(cx, "open"))
-      .on_action("ob_switcher.create", (_e, cx) => this.accept(cx, "create"))
-      .on_action("ob_switcher.right", (_e, cx) => this.accept(cx, "right"))
-      .on_key_down((e, cx) => this.onKey(e, cx))
-      .when(this.mode === "move", (el) => el.child(h_flex().h(34).flex_none().px(16).pt(10).gap(8).items_center()
-        .child(icon("move", S.iconSm, t.muted))
-        .child(div().min_w(0).truncate().text_size(S.textLg - 1).font_semibold().child(`Move ${q(tabName)} to…`))))
-      .child(h_flex().h(56).flex_none().px(16).gap(10).items_center().border_b(1).border_color(t.border)
-        .child(icon(this.mode === "views" ? "layers" : this.mode === "commands" ? "terminal" : this.mode === "move" ? "move" : "search", S.icon + 2, t.dim))
-        .child(div().flex_1().min_w(0).child(Input.new(this.input).h(36).text_size(S.textLg + 1).text_color(t.foreground)))
-        .when(this.mode !== "move", (el) => el.child(this.modeControl(t))))
-      .child(rows.length
-        ? div().relative().flex_none().h(listH)
-          .child(v_flex().id("sw-list").size_full().overflow_y_scroll().track_scroll(this.scroll).px(6).py(4)
-            .children(rows.map((r, i) => (r.head ? this.head(t, r.head, i) : this.row(t, r, i, i === sel)))))
-          .child(Scrollbar.vertical("sw-list").absolute().inset_0())
-        : this.empty(t))
-      .child(this.footer(t));
+    return withRenderSnapshot(() => {
+      const t = tc();
+      let sig = "";
+      try { sig = JSON.stringify(keys()); } catch { sig = ""; }
+      if (sig !== this.keysSig) {
+        const first = this.keysSig === "";
+        this.keysSig = sig;
+        if (!first) cx.timer.after(0, (cx) => this.bindKeys(cx));
+      }
+      const rows = this.rows();
+      const picks = this.picks(rows);
+      this.at = Math.max(0, Math.min(this.at, picks.length - 1));
+      const sel = picks[this.at];
+      const zoom = settings().zoom || 1;
+      let vh = 900;
+      try { vh = globalThis.window?.viewport_size?.()?.height ?? vh; } catch { /* no window */ }
+      // The popup may be 72% of the window tall; the list gets what the input and footer leave.
+      const listMax = Math.max(4 * ROW_H, Math.floor((vh * 0.72) / zoom) - 56 - 40 - (this.mode === "move" ? 34 : 0) - 8);
+      const contentH = rows.reduce((h, r) => h + (r.head ? HEAD_H : ROW_H), 8);
+      const listH = Math.min(listMax, contentH);
+      const tab = current().tab;
+      const tabName = tab ? tabLabel(tab, panes() ?? []) : "";
+      return v_flex().id("root").key_context("ObSwitcher").track_focus(this.handle).w_full().min_h(0).bg(t.popover).text_color(t.foreground)
+        .on_size_change((s, cx) => { const w = s.width / zoom; if (Math.abs(w - this.width) > 1) { this.width = w; cx.notify(); } })
+        .on_action("ob_switcher.escape", () => this.close())
+        .on_action("ob_switcher.down", (_e, cx) => { this.move(1); cx.notify(); })
+        .on_action("ob_switcher.up", (_e, cx) => { this.move(-1); cx.notify(); })
+        .on_action("ob_switcher.pagedown", (_e, cx) => { this.move(8); cx.notify(); })
+        .on_action("ob_switcher.pageup", (_e, cx) => { this.move(-8); cx.notify(); })
+        .on_action("ob_switcher.tab", (_e, cx) => { if (this.mode !== "move") { this.cycleMode(1); cx.notify(); } })
+        .on_action("ob_switcher.shift_tab", (_e, cx) => { if (this.mode !== "move") { this.cycleMode(-1); cx.notify(); } })
+        .on_action("ob_switcher.open", (_e, cx) => this.accept(cx, "open"))
+        .on_action("ob_switcher.create", (_e, cx) => this.accept(cx, "create"))
+        .on_action("ob_switcher.right", (_e, cx) => this.accept(cx, "right"))
+        .on_key_down((e, cx) => this.onKey(e, cx))
+        .when(this.mode === "move", (el) => el.child(h_flex().h(34).flex_none().px(16).pt(10).gap(8).items_center()
+          .child(icon("move", S.iconSm, t.muted))
+          .child(div().min_w(0).truncate().text_size(S.textLg - 1).font_semibold().child(`Move ${q(tabName)} to…`))))
+        .child(h_flex().h(56).flex_none().px(16).gap(10).items_center().border_b(1).border_color(t.border)
+          .child(icon(this.mode === "views" ? "layers" : this.mode === "commands" ? "terminal" : this.mode === "move" ? "move" : "search", S.icon + 2, t.dim))
+          .child(div().flex_1().min_w(0).child(Input.new(this.input).h(36).text_size(S.textLg + 1).text_color(t.foreground)))
+          .when(this.mode !== "move", (el) => el.child(this.modeControl(t))))
+        .child(rows.length
+          ? div().relative().flex_none().h(listH)
+            .child(v_flex().id("sw-list").size_full().overflow_y_scroll().track_scroll(this.scroll).px(6).py(4)
+              .children(rows.map((r, i) => (r.head ? this.head(t, r.head, i) : this.row(t, r, i, i === sel)))))
+            .child(Scrollbar.vertical("sw-list").absolute().inset_0())
+          : this.empty(t))
+        .child(this.footer(t));
+    });
   }
 
   // The mode control: one segment per mode, the current one lit; a click selects that mode.

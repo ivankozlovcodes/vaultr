@@ -6,43 +6,121 @@ import { terminals, agents, panes, spaces, run, openOverlay, shared, setShared, 
 import {
   MOD, machineOf, tabLabel, paneName, dur, ago, fmtTokens, fmtCost, normStatus, copyText, provider, liveRecords, base,
   followTarget, parentAddrOf, isChildTerminalOf, getHidden, updateHidden, patchHidden, normHidden, isSpaceHidden, isTabHidden,
-  effectiveStatus, terminalsByAddress,
+  effectiveStatus, terminalsByAddress, renderFrame,
 } from "./kit.js";
 
 export const MONO = "JetBrains Mono";
 
+function getSessionIndex(frame, ps, sp, ts, ag) {
+  const prev = frame._obcIdx;
+  if (prev && prev.ps === ps && prev.sp === sp && prev.ts === ts && prev.ag === ag) return prev;
+  const tmap = terminalsByAddress(ts);
+  const agentByAddr = new Map();
+  for (const a of ag ?? []) if (a?.address) agentByAddr.set(a.address, a);
+  const paneByTerm = new Map();
+  const panesPerTab = new Map();
+  for (const p of ps ?? []) {
+    if (p?.terminal && !paneByTerm.has(p.terminal)) paneByTerm.set(p.terminal, p);
+    if (p?.tab) panesPerTab.set(p.tab, (panesPerTab.get(p.tab) ?? 0) + 1);
+  }
+  const tabOwner = new Map();
+  const spaceById = new Map();
+  for (const s of sp ?? []) {
+    if (!s) continue;
+    if (s.id) spaceById.set(s.id, s);
+    for (const y of s.tabs ?? []) if (y?.id) tabOwner.set(y.id, { tab: y, space: s });
+  }
+  const idx = { ps, sp, ts, ag, tmap, agentByAddr, paneByTerm, panesPerTab, tabOwner, spaceById, sessions: new Map(), placed: new Map() };
+  frame._obcIdx = idx;
+  return idx;
+}
+
 // Everything the app knows about one terminal address, read once from the live lists.
 // -> { address, machine, term, agent, pane, tab, space, label, program, status, live }
-export function sessionOf(address, ps = panes(), sp = spaces(), ts = terminals()) {
+export function sessionOf(address, ps, sp, ts, ag) {
   if (!address) return null;
-  const term = ts.find((t) => t.address === address) ?? null;
-  const agent = agents().find((a) => a.address === address) ?? null;
-  const pane = ps.find((p) => p.terminal === address) ?? null;
+  const frame = renderFrame();
+  const psList = ps ?? (frame ? frame.panes() : panes());
+  const spList = sp ?? (frame ? frame.spaces() : spaces());
+  const tsList = ts ?? (frame ? frame.terminals() : terminals());
+  const agList = ag ?? (frame ? frame.agents() : agents());
+  if (frame) {
+    const idx = getSessionIndex(frame, psList, spList, tsList, agList);
+    if (idx.sessions.has(address)) return idx.sessions.get(address);
+    const term = idx.tmap.get(address) ?? null;
+    const agent = idx.agentByAddr.get(address) ?? null;
+    const pane = idx.paneByTerm.get(address) ?? null;
+    const tabId = pane?.tab ?? agent?.tab ?? null;
+    const owner = tabId ? idx.tabOwner.get(tabId) ?? null : null;
+    const tab = owner?.tab ?? null;
+    const space = owner?.space ?? (agent?.space ? idx.spaceById.get(agent.space) ?? null : null);
+    const program = pane?.program ?? agent?.program ?? term?.program ?? null;
+    const paneTitle = pane ? paneName(pane) : (agent?.pane_name?.trim() || null);
+    const tabTitle = tab ? tabLabel(tab, psList) : null;
+    const multiPane = Boolean(pane && tab && (idx.panesPerTab.get(tab.id) ?? 0) > 1);
+    const part = pane?.name?.trim() || agent?.pane_name?.trim() || multiPane ? (paneTitle ?? tabTitle) : (tabTitle ?? paneTitle);
+    const label = space ? `${space.name} / ${part || "?"}` : term?.name || term?.title || program?.name || address;
+    const rawStatus = agent?.status ?? (typeof term?.status === "string" ? term.status : term?.status?.state) ?? pane?.status ?? null;
+    const status = effectiveStatus(rawStatus, address, idx.tmap);
+    const out = { address, machine: machineOf(address), term, agent, pane, tab, space, label, program, status, live: term ? term.state === "live" : Boolean(pane) };
+    idx.sessions.set(address, out);
+    return out;
+  }
+  const term = tsList.find((t) => t.address === address) ?? null;
+  const agent = agList.find((a) => a.address === address) ?? null;
+  const pane = psList.find((p) => p.terminal === address) ?? null;
   let tab = null, space = null;
   const tabId = pane?.tab ?? agent?.tab ?? null;
-  if (tabId) for (const s of sp) { const x = s.tabs.find((y) => y.id === tabId); if (x) { tab = x; space = s; break; } }
-  if (!space && agent?.space) space = sp.find((s) => s.id === agent.space) ?? null;
+  if (tabId) for (const s of spList) { const x = s.tabs.find((y) => y.id === tabId); if (x) { tab = x; space = s; break; } }
+  if (!space && agent?.space) space = spList.find((s) => s.id === agent.space) ?? null;
   const program = pane?.program ?? agent?.program ?? term?.program ?? null;
   const paneTitle = pane ? paneName(pane) : (agent?.pane_name?.trim() || null);
-  const tabTitle = tab ? tabLabel(tab, ps) : null;
-  const multiPane = Boolean(pane && tab && ps.filter((p) => p.tab === tab.id).length > 1);
+  const tabTitle = tab ? tabLabel(tab, psList) : null;
+  const multiPane = Boolean(pane && tab && psList.filter((p) => p.tab === tab.id).length > 1);
   const part = pane?.name?.trim() || agent?.pane_name?.trim() || multiPane ? (paneTitle ?? tabTitle) : (tabTitle ?? paneTitle);
   const label = space ? `${space.name} / ${part || "?"}` : term?.name || term?.title || program?.name || address;
   const rawStatus = agent?.status ?? (typeof term?.status === "string" ? term.status : term?.status?.state) ?? pane?.status ?? null;
-  const status = effectiveStatus(rawStatus, address, terminalsByAddress(ts));
+  const status = effectiveStatus(rawStatus, address, terminalsByAddress(tsList));
   return { address, machine: machineOf(address), term, agent, pane, tab, space, label, program, status, live: term ? term.state === "live" : Boolean(pane) };
 }
 
 // Walk up parentAddrOf links from `address` to find the nearest ancestor terminal placed in a pane/tab.
-export function placedSessionOf(address, ps = panes(), sp = spaces(), ts = terminals()) {
+export function placedSessionOf(address, ps, sp, ts, ag) {
   if (!address) return null;
+  const frame = renderFrame();
+  const psList = ps ?? (frame ? frame.panes() : panes());
+  const spList = sp ?? (frame ? frame.spaces() : spaces());
+  const tsList = ts ?? (frame ? frame.terminals() : terminals());
+  const agList = ag ?? (frame ? frame.agents() : agents());
+  if (frame) {
+    const idx = getSessionIndex(frame, psList, spList, tsList, agList);
+    if (idx.placed.has(address)) return idx.placed.get(address);
+    let cur = address;
+    const seen = new Set();
+    let found = null;
+    while (cur && !seen.has(cur)) {
+      seen.add(cur);
+      const pane = idx.paneByTerm.get(cur) ?? null;
+      const agent = idx.agentByAddr.get(cur) ?? null;
+      const tabId = pane?.tab ?? agent?.tab ?? null;
+      const owner = tabId ? idx.tabOwner.get(tabId) ?? null : null;
+      if (pane || (owner?.tab && owner?.space)) {
+        found = sessionOf(cur, psList, spList, tsList, agList);
+        break;
+      }
+      const t = idx.tmap.get(cur) ?? null;
+      cur = parentAddrOf(t);
+    }
+    idx.placed.set(address, found);
+    return found;
+  }
   let cur = address;
   const seen = new Set();
   while (cur && !seen.has(cur)) {
     seen.add(cur);
-    const s = sessionOf(cur, ps, sp, ts);
+    const s = sessionOf(cur, psList, spList, tsList, agList);
     if (s?.pane || (s?.tab && s?.space)) return s;
-    const t = s?.term ?? ts.find((x) => x.address === cur);
+    const t = s?.term ?? tsList.find((x) => x.address === cur);
     cur = parentAddrOf(t);
   }
   return null;
@@ -51,13 +129,16 @@ export function placedSessionOf(address, ps = panes(), sp = spaces(), ts = termi
 // The session the right sidebar is about: the pinned one (ob.inspect) while it is live, else the last focused
 // main-window pane that holds an agent or terminal (kit/follow_target.js). Last followed per panel is in shared "ob.follow".
 export function inspected() {
+  const frame = renderFrame();
   const f = focused();
-  const focus = f ? { pane: f.pane, terminal: f.terminal, agent: Boolean(f.terminal && agents().some((a) => a.address === f.terminal)) } : null;
+  const agList = frame ? frame.agents() : agents();
+  const tsList = frame ? frame.terminals() : terminals();
+  const focus = f ? { pane: f.pane, terminal: f.terminal, agent: Boolean(f.terminal && agList.some((a) => a.address === f.terminal)) } : null;
   const pin = shared("ob.inspect");
   const follow = shared("ob.follow") ?? {};
   const slot = MOD === "ob-props" ? "props" : "subagents";
   const last = follow[slot] ?? null;
-  const r = followTarget({ pinned: pin?.terminal ?? null, focused: focus, last, terminals: terminals(), wantAgent: MOD !== "ob-props" });
+  const r = followTarget({ pinned: pin?.terminal ?? null, focused: focus, last, terminals: tsList, wantAgent: MOD !== "ob-props" });
   if (r.last !== last) setShared("ob.follow", { ...follow, [slot]: r.last });
   return { address: r.terminal, pinned: Boolean(pin?.terminal) && r.terminal === pin.terminal };
 }
@@ -159,6 +240,7 @@ export function allSubagents(filter = {}) {
   });
   const wantParent = filter && Object.prototype.hasOwnProperty.call(filter, "parent") ? filter.parent : undefined;
   const wantMachine = filter && Object.prototype.hasOwnProperty.call(filter, "machine") ? filter.machine : undefined;
+  const seenAgents = new Set(agents.map((c) => `${c.parent ?? ""}\u0000${c.id ?? ""}`));
   for (const [addr, rs] of recs) {
     if (wantParent !== undefined && addr !== wantParent) continue;
     if (wantMachine !== undefined && machineOf(addr) !== (wantMachine === "local" ? null : wantMachine)) continue;
@@ -178,7 +260,9 @@ export function allSubagents(filter = {}) {
         continue;
       }
       if (/^subagents\/[0-9a-f]{12}\./i.test(id)) continue;
-      if (agents.some((c) => c.parent === addr && c.id === id)) continue;
+      const akey = `${addr}\u0000${id}`;
+      if (seenAgents.has(akey)) continue;
+      seenAgents.add(akey);
       agents.push({
         kind: "agent", key: `${addr}#${id}`, machine: machineOf(addr), parent: addr, id,
         provider: null, type: r.app, desc: r.title, model: null, updatedAt: null, lastTool: recTool(r),
@@ -190,8 +274,9 @@ export function allSubagents(filter = {}) {
 }
 // hc child terminals (an agent's `hc run`): sub-agents with a terminal of their own.
 export function hcChildren(address) {
+  const frame = renderFrame();
   const out = [];
-  for (const t of terminals()) {
+  for (const t of frame ? frame.terminals() : terminals()) {
     if (!t || t.state !== "live") continue;
     const p = parentAddrOf(t);
     if (!p || p === t.address) continue;

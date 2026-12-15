@@ -34,7 +34,7 @@ import {
   S, NODE, tc, alpha, icon, iconButton, statusMark, normStatus, tabLabel, findNode, programIcon,
   openMenu, copyText, ago, current, place, toggleBookmark, isBookmarked, chordLabel, bindingFor, stop,
   normHidden, isTabHidden, isSpaceHidden, patchHidden, updateHidden, lightsLeftPad,
-  terminalsByAddress, tabAttention, getDismissed,
+  terminalsByAddress, tabAttention, getDismissed, withRenderSnapshot,
 } from "./kit.js";
 
 const shared = (k) => (k ? _shared(k) : { "ob.zen": _shared("ob.zen") });
@@ -390,132 +390,134 @@ export default class Tabs extends View {
 
   // ------------------------------------------------------------------ render
   render(cx) {
-    const t = tc();
-    const root = layout();
-    this.track(cx);
-    const c0 = current();
-    const space = c0.space;
-    const ps = panes();
-    const tmap = terminalsByAddress(terminals());
-    const dis = getDismissed();
-    const leftNode = findNode(root, NODE.left);
-    const leftHidden = Boolean(leftNode?.hidden);
-    const rightHidden = Boolean(findNode(root, NODE.right)?.hidden);
-    const winButtons = rightHidden && windowButtonsOn();
-    const w = appWindow();
-    const zoom = settings().zoom || 1;
-    const leftWidth = leftHidden ? 0 : (leftNode?.size?.px ?? 300);
-    const leftPad = lightsLeftPad(8, w, root, zoom, leftWidth);
-    const all = space?.tabs ?? [];
-    const h = normHidden(shared("ob.hidden"));
-    // Hidden tabs live in Sessions; the active one always shows (selecting a hidden tab brings it back).
-    const tabs = all.filter((x) => !isTabHidden(h, x, space) || x.active);
-    this.anyWorking = tabs.some((x) => normStatus(tabAttention(x, ps, tmap, dis)) === "working");
+    return withRenderSnapshot(() => {
+      const t = tc();
+      const root = layout();
+      this.track(cx);
+      const c0 = current();
+      const space = c0.space;
+      const ps = panes();
+      const tmap = terminalsByAddress(terminals());
+      const dis = getDismissed();
+      const leftNode = findNode(root, NODE.left);
+      const leftHidden = Boolean(leftNode?.hidden);
+      const rightHidden = Boolean(findNode(root, NODE.right)?.hidden);
+      const winButtons = rightHidden && windowButtonsOn();
+      const w = appWindow();
+      const zoom = settings().zoom || 1;
+      const leftWidth = leftHidden ? 0 : (leftNode?.size?.px ?? 300);
+      const leftPad = lightsLeftPad(8, w, root, zoom, leftWidth);
+      const all = space?.tabs ?? [];
+      const h = normHidden(shared("ob.hidden"));
+      // Hidden tabs live in Sessions; the active one always shows (selecting a hidden tab brings it back).
+      const tabs = all.filter((x) => !isTabHidden(h, x, space) || x.active);
+      this.anyWorking = tabs.some((x) => normStatus(tabAttention(x, ps, tmap, dis)) === "working");
 
-    // Room for tabs: the bar minus its buttons and a strip of drag space.
-    const fixed = leftPad + 6 + (leftHidden ? 30 : 0) + 30 /* + */ + 48 /* drag */ + 30 /* list */ + 30 /* right */ + (winButtons ? 90 : 0);
-    const avail = Math.max(TAB_MIN, (this.w || 1200) - fixed);
-    const fit = Math.max(1, Math.floor(avail / TAB_MIN));
-    const over = tabs.length > fit;
-    const navW = over ? 2 * 24 : 0;
-    const shownCount = over ? Math.max(1, Math.floor((avail - navW) / TAB_MIN)) : tabs.length;
-    const activeIdx = tabs.findIndex((x) => x.active);
-    // Keep the active tab inside the shown window when it changes; the wheel may page away from it.
-    if (activeIdx >= 0 && this.lastActive !== tabs[activeIdx].id) { this.lastActive = tabs[activeIdx].id; this.paged = false; }
-    if (activeIdx >= 0 && !this.paged) {
-      if (activeIdx < this.first) this.first = activeIdx;
-      else if (activeIdx >= this.first + shownCount) this.first = activeIdx - shownCount + 1;
-    }
-    this.first = Math.max(0, Math.min(this.first, Math.max(0, tabs.length - shownCount)));
-    const start = over ? this.first : 0;
-    const shown = tabs.slice(start, start + shownCount);
-    const tabW = shown.length ? Math.max(TAB_MIN, Math.min(TAB_MAX, Math.floor((avail - navW) / Math.max(shown.length, 1)))) : 0;
-    const hiddenLeft = start;
-    const hiddenRight = Math.max(0, tabs.length - (start + shown.length));
+      // Room for tabs: the bar minus its buttons and a strip of drag space.
+      const fixed = leftPad + 6 + (leftHidden ? 30 : 0) + 30 /* + */ + 48 /* drag */ + 30 /* list */ + 30 /* right */ + (winButtons ? 90 : 0);
+      const avail = Math.max(TAB_MIN, (this.w || 1200) - fixed);
+      const fit = Math.max(1, Math.floor(avail / TAB_MIN));
+      const over = tabs.length > fit;
+      const navW = over ? 2 * 24 : 0;
+      const shownCount = over ? Math.max(1, Math.floor((avail - navW) / TAB_MIN)) : tabs.length;
+      const activeIdx = tabs.findIndex((x) => x.active);
+      // Keep the active tab inside the shown window when it changes; the wheel may page away from it.
+      if (activeIdx >= 0 && this.lastActive !== tabs[activeIdx].id) { this.lastActive = tabs[activeIdx].id; this.paged = false; }
+      if (activeIdx >= 0 && !this.paged) {
+        if (activeIdx < this.first) this.first = activeIdx;
+        else if (activeIdx >= this.first + shownCount) this.first = activeIdx - shownCount + 1;
+      }
+      this.first = Math.max(0, Math.min(this.first, Math.max(0, tabs.length - shownCount)));
+      const start = over ? this.first : 0;
+      const shown = tabs.slice(start, start + shownCount);
+      const tabW = shown.length ? Math.max(TAB_MIN, Math.min(TAB_MAX, Math.floor((avail - navW) / Math.max(shown.length, 1)))) : 0;
+      const hiddenLeft = start;
+      const hiddenRight = Math.max(0, tabs.length - (start + shown.length));
 
-    const bottomButton = (el) => h_flex().h(32).flex_none().items_center().child(el);
-    const pressedIdx = tabs.findIndex((x) => x.id === this.pressed);
+      const bottomButton = (el) => h_flex().h(32).flex_none().items_center().child(el);
+      const pressedIdx = tabs.findIndex((x) => x.id === this.pressed);
 
-    const tabEl = (tab, k) => {
-      const i = start + k;
-      const active = tab.active;
-      const hovered = this.hovered === tab.id;
-      const lead = ps.find((p) => p.tab === tab.id && p.program?.agent) ?? ps.find((p) => p.tab === tab.id && p.focused) ?? ps.find((p) => p.tab === tab.id);
-      const label = tabLabel(tab, ps);
-      const next = shown[k + 1];
-      const sep = !active && !hovered && next && !next.active && this.hovered !== next.id;
-      const st = tabAttention(tab, ps, tmap, dis);
-      const working = normStatus(st) === "working" && tab.working_since && Date.now() - tab.working_since > 60000;
-      const showClose = (active || hovered) && tabW >= 110;
-      const dragging = this.pressed === tab.id && this.over && this.over !== tab.id;
-      const dropHere = this.pressed && this.over === tab.id && this.pressed !== tab.id;
-      return h_flex().id(`tab-${tab.id}`).relative().h(32).w(tabW).flex_none().pl(10).pr(showClose ? 5 : 10).gap(7).items_center()
-        .rounded_t(6).text_size(S.textSm).cursor_pointer()
-        .when(active, (e) => e.bg(t.background).text_color(t.foreground))
-        .when(!active, (e) => e.text_color(t.muted).hover((s) => s.bg(alpha(t.hover, 0.7)).text_color(t.foreground)))
-        .when(Boolean(dragging), (e) => e.opacity(0.5))
-        .tooltip(label + (tab.zoomed ? " (zoomed)" : ""))
-        .on_hover((h, cx) => { const v = h ? tab.id : this.hovered === tab.id ? null : this.hovered; if (v !== this.hovered) { this.hovered = v; cx.notify(); } })
-        .on_mouse_down("left", (e, cx) => {
-          cx.stop_propagation();
-          if (e.click_count === 2) { this.pressed = null; run("tab.rename", { id: tab.id }); return; }
-          this.pressed = tab.id; this.over = tab.id;
-        })
-        .on_mouse_move((_e, cx) => { if (this.pressed && this.over !== tab.id) { this.over = tab.id; cx.notify(); } })
-        .on_mouse_up("left", (_e, cx) => {
-          const from = this.pressed;
-          this.pressed = null; this.over = null;
-          if (from && from !== tab.id) {
-            const target = space.tabs.findIndex((x) => x.id === tab.id);
-            if (target >= 0) run("tab.move", { id: from, index: target + 1 });
-          } else run("tab.select", { id: tab.id });
+      const tabEl = (tab, k) => {
+        const i = start + k;
+        const active = tab.active;
+        const hovered = this.hovered === tab.id;
+        const lead = ps.find((p) => p.tab === tab.id && p.program?.agent) ?? ps.find((p) => p.tab === tab.id && p.focused) ?? ps.find((p) => p.tab === tab.id);
+        const label = tabLabel(tab, ps);
+        const next = shown[k + 1];
+        const sep = !active && !hovered && next && !next.active && this.hovered !== next.id;
+        const st = tabAttention(tab, ps, tmap, dis);
+        const working = normStatus(st) === "working" && tab.working_since && Date.now() - tab.working_since > 60000;
+        const showClose = (active || hovered) && tabW >= 110;
+        const dragging = this.pressed === tab.id && this.over && this.over !== tab.id;
+        const dropHere = this.pressed && this.over === tab.id && this.pressed !== tab.id;
+        return h_flex().id(`tab-${tab.id}`).relative().h(32).w(tabW).flex_none().pl(10).pr(showClose ? 5 : 10).gap(7).items_center()
+          .rounded_t(6).text_size(S.textSm).cursor_pointer()
+          .when(active, (e) => e.bg(t.background).text_color(t.foreground))
+          .when(!active, (e) => e.text_color(t.muted).hover((s) => s.bg(alpha(t.hover, 0.7)).text_color(t.foreground)))
+          .when(Boolean(dragging), (e) => e.opacity(0.5))
+          .tooltip(label + (tab.zoomed ? " (zoomed)" : ""))
+          .on_hover((h, cx) => { const v = h ? tab.id : this.hovered === tab.id ? null : this.hovered; if (v !== this.hovered) { this.hovered = v; cx.notify(); } })
+          .on_mouse_down("left", (e, cx) => {
+            cx.stop_propagation();
+            if (e.click_count === 2) { this.pressed = null; run("tab.rename", { id: tab.id }); return; }
+            this.pressed = tab.id; this.over = tab.id;
+          })
+          .on_mouse_move((_e, cx) => { if (this.pressed && this.over !== tab.id) { this.over = tab.id; cx.notify(); } })
+          .on_mouse_up("left", (_e, cx) => {
+            const from = this.pressed;
+            this.pressed = null; this.over = null;
+            if (from && from !== tab.id) {
+              const target = space.tabs.findIndex((x) => x.id === tab.id);
+              if (target >= 0) run("tab.move", { id: from, index: target + 1 });
+            } else run("tab.select", { id: tab.id });
+            cx.notify();
+          })
+          .on_mouse_down("middle", (_e, cx) => { cx.stop_propagation(); run("tab.close", { id: tab.id }); })
+          .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); this.tabMenu(space, tab); })
+          .child(lead?.terminal ? programIcon(lead.program, S.iconSm, active ? t.foreground : t.muted) : icon(lead?.mod ? "file-text" : "terminal", S.iconSm, active ? t.foreground : t.muted))
+          .child(div().flex_1().min_w(0).truncate().child(label))
+          .when(Boolean(tab.zoomed), (e) => e.child(icon("maximize", S.iconXs, t.dim)))
+          .when(Boolean(working) && tabW >= 130, (e) => e.child(div().flex_none().text_size(S.textXs).text_color(t.dim).child(ago(tab.working_since))))
+          .when(st != null && !(st === "idle" && showClose), (e) => e.child(statusMark(st)))
+          .when(showClose, (e) => e.child(h_flex().id(`close-${tab.id}`).size(18).flex_none().items_center().justify_center().rounded(S.radius)
+            .text_color(t.dim).hover((s) => s.bg(t.hover).text_color(t.foreground))
+            .tooltip(tip("Close tab", "tab.close"))
+            .on_mouse_down("left", stop)
+            .on_click((_e, cx) => { cx.stop_propagation(); run("tab.close", { id: tab.id }); })
+            .child(icon("x", S.iconXs))))
+          .when(Boolean(sep), (e) => e.child(div().absolute().right(0).top(9).bottom(9).w(1).bg(t.border)))
+          .when(Boolean(dropHere), (e) => e.child(div().absolute().top(4).bottom(0).w(2).bg(t.accent)
+            .when(pressedIdx < i, (l) => l.right(0)).when(pressedIdx > i, (l) => l.left(0))));
+      };
+
+      return h_flex().id("root").relative().size_full().min_w(0).pl(leftPad).pr(6).gap(2).items_end().bg(t.chrome)
+        .on_size_change((s, cx) => { const w0 = s.width / (settings().zoom || 1); if (Math.abs(w0 - this.w) > 1) { this.w = w0; cx.notify(); } })
+        .on_mouse_up("left", (_e, cx) => { if (this.pressed) { this.pressed = null; this.over = null; cx.notify(); } })
+        .on_hover((h, cx) => { if (!h && (this.hovered || this.pressed)) { this.hovered = null; this.pressed = null; this.over = null; cx.notify(); } })
+        .on_scroll_wheel((e, cx) => {
+          if (!over) return;
+          const d = Math.abs(e.delta.y) >= Math.abs(e.delta.x) ? e.delta.y : e.delta.x;
+          if (Math.abs(d) < 1) return;
+          this.first = Math.max(0, Math.min(tabs.length - shownCount, this.first + (d > 0 ? -1 : 1)));
+          this.paged = true;
           cx.notify();
         })
-        .on_mouse_down("middle", (_e, cx) => { cx.stop_propagation(); run("tab.close", { id: tab.id }); })
-        .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); this.tabMenu(space, tab); })
-        .child(lead?.terminal ? programIcon(lead.program, S.iconSm, active ? t.foreground : t.muted) : icon(lead?.mod ? "file-text" : "terminal", S.iconSm, active ? t.foreground : t.muted))
-        .child(div().flex_1().min_w(0).truncate().child(label))
-        .when(Boolean(tab.zoomed), (e) => e.child(icon("maximize", S.iconXs, t.dim)))
-        .when(Boolean(working) && tabW >= 130, (e) => e.child(div().flex_none().text_size(S.textXs).text_color(t.dim).child(ago(tab.working_since))))
-        .when(st != null && !(st === "idle" && showClose), (e) => e.child(statusMark(st)))
-        .when(showClose, (e) => e.child(h_flex().id(`close-${tab.id}`).size(18).flex_none().items_center().justify_center().rounded(S.radius)
-          .text_color(t.dim).hover((s) => s.bg(t.hover).text_color(t.foreground))
-          .tooltip(tip("Close tab", "tab.close"))
-          .on_mouse_down("left", stop)
-          .on_click((_e, cx) => { cx.stop_propagation(); run("tab.close", { id: tab.id }); })
-          .child(icon("x", S.iconXs))))
-        .when(Boolean(sep), (e) => e.child(div().absolute().right(0).top(9).bottom(9).w(1).bg(t.border)))
-        .when(Boolean(dropHere), (e) => e.child(div().absolute().top(4).bottom(0).w(2).bg(t.accent)
-          .when(pressedIdx < i, (l) => l.right(0)).when(pressedIdx > i, (l) => l.left(0))));
-    };
-
-    return h_flex().id("root").relative().size_full().min_w(0).pl(leftPad).pr(6).gap(2).items_end().bg(t.chrome)
-      .on_size_change((s, cx) => { const w0 = s.width / (settings().zoom || 1); if (Math.abs(w0 - this.w) > 1) { this.w = w0; cx.notify(); } })
-      .on_mouse_up("left", (_e, cx) => { if (this.pressed) { this.pressed = null; this.over = null; cx.notify(); } })
-      .on_hover((h, cx) => { if (!h && (this.hovered || this.pressed)) { this.hovered = null; this.pressed = null; this.over = null; cx.notify(); } })
-      .on_scroll_wheel((e, cx) => {
-        if (!over) return;
-        const d = Math.abs(e.delta.y) >= Math.abs(e.delta.x) ? e.delta.y : e.delta.x;
-        if (Math.abs(d) < 1) return;
-        this.first = Math.max(0, Math.min(tabs.length - shownCount, this.first + (d > 0 ? -1 : 1)));
-        this.paged = true;
-        cx.notify();
-      })
-      // The hairline under the bar; the active tab paints over it so it joins the pane area.
-      .child(div().absolute().left(0).right(0).bottom(0).h(1).bg(t.border))
-      .when(leftHidden, (e) => e.child(bottomButton(iconButton({ id: "show-left", icon: "panel-left", tip: tip("Open left sidebar", "layout.toggle:ob-left"), onClick: () => run("layout.show", { id: NODE.left }) }))))
-      .when(hiddenLeft > 0, (e) => e.child(bottomButton(iconButton({ id: "tabs-prev", icon: "chevron-left", size: 22, iconSize: S.iconXs, tip: `${hiddenLeft} more`, onClick: (_e, cx) => { this.first = Math.max(0, this.first - 1); this.paged = true; cx.notify(); } }))))
-      .children(shown.map(tabEl))
-      .when(hiddenRight > 0, (e) => e.child(bottomButton(iconButton({ id: "tabs-next", icon: "chevron-right", size: 22, iconSize: S.iconXs, tip: `${hiddenRight} more`, onClick: (_e, cx) => { this.first = Math.min(tabs.length - shownCount, this.first + 1); this.paged = true; cx.notify(); } }))))
-      .child(bottomButton(iconButton({ id: "new", icon: "plus", tip: tip("New tab", "tab.new"), onClick: () => openOverlay({ mod: "new-menu", kind: "popup", width: 250, height: 512 }) })).ml(2))
-      .child(div().id("drag").flex_1().min_w(8).h_full())
-      .child(bottomButton(iconButton({ id: "tab-list", icon: "chevron-down", tip: tip("Tab list", "ob-tabs.tab-list"), onClick: () => this.tabList() })))
-      .child(bottomButton(iconButton({ id: "toggle-right", icon: "panel-right", active: !rightHidden, tip: tip(rightHidden ? "Open right sidebar" : "Close right sidebar", "layout.toggle:ob-right"), onClick: () => run("layout.toggle", { id: NODE.right }) })))
-      .when(winButtons, (e) => e
-        .child(div().w(6).flex_none())
-        .child(bottomButton(iconButton({ id: "win-min", icon: "win-min", tip: "Minimize", onClick: () => run("window.minimize") })))
-        .child(bottomButton(iconButton({ id: "win-max", icon: w?.maximized ? "win-restore" : "win-max", tip: w?.maximized ? "Restore" : "Maximize", onClick: () => run("window.maximize") })))
-        .child(bottomButton(iconButton({ id: "win-close", icon: "x", tip: "Close window", onClick: () => run("window.close") }))));
+        // The hairline under the bar; the active tab paints over it so it joins the pane area.
+        .child(div().absolute().left(0).right(0).bottom(0).h(1).bg(t.border))
+        .when(leftHidden, (e) => e.child(bottomButton(iconButton({ id: "show-left", icon: "panel-left", tip: tip("Open left sidebar", "layout.toggle:ob-left"), onClick: () => run("layout.show", { id: NODE.left }) }))))
+        .when(hiddenLeft > 0, (e) => e.child(bottomButton(iconButton({ id: "tabs-prev", icon: "chevron-left", size: 22, iconSize: S.iconXs, tip: `${hiddenLeft} more`, onClick: (_e, cx) => { this.first = Math.max(0, this.first - 1); this.paged = true; cx.notify(); } }))))
+        .children(shown.map(tabEl))
+        .when(hiddenRight > 0, (e) => e.child(bottomButton(iconButton({ id: "tabs-next", icon: "chevron-right", size: 22, iconSize: S.iconXs, tip: `${hiddenRight} more`, onClick: (_e, cx) => { this.first = Math.min(tabs.length - shownCount, this.first + 1); this.paged = true; cx.notify(); } }))))
+        .child(bottomButton(iconButton({ id: "new", icon: "plus", tip: tip("New tab", "tab.new"), onClick: () => openOverlay({ mod: "new-menu", kind: "popup", width: 250, height: 512 }) })).ml(2))
+        .child(div().id("drag").flex_1().min_w(8).h_full())
+        .child(bottomButton(iconButton({ id: "tab-list", icon: "chevron-down", tip: tip("Tab list", "ob-tabs.tab-list"), onClick: () => this.tabList() })))
+        .child(bottomButton(iconButton({ id: "toggle-right", icon: "panel-right", active: !rightHidden, tip: tip(rightHidden ? "Open right sidebar" : "Close right sidebar", "layout.toggle:ob-right"), onClick: () => run("layout.toggle", { id: NODE.right }) })))
+        .when(winButtons, (e) => e
+          .child(div().w(6).flex_none())
+          .child(bottomButton(iconButton({ id: "win-min", icon: "win-min", tip: "Minimize", onClick: () => run("window.minimize") })))
+          .child(bottomButton(iconButton({ id: "win-max", icon: w?.maximized ? "win-restore" : "win-max", tip: w?.maximized ? "Restore" : "Maximize", onClick: () => run("window.maximize") })))
+          .child(bottomButton(iconButton({ id: "win-close", icon: "x", tip: "Close window", onClick: () => run("window.close") }))));
+    });
   }
 }
 

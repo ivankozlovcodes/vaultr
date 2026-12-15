@@ -15,7 +15,7 @@
 import { div } from "gpui-kit";
 import { v_flex, h_flex, TextView, v_virtual_list, VirtualListScrollHandle, Scrollbar } from "gpui-base";
 import { props, exec, run, closeOverlay, settings, focused, terminals, spaces, notify, keys } from "herdr";
-import { S, tc, icon, iconButton, alpha, ago, machineLabel, tilde, base, provider, statusMark, normStatus, stop, current, splitCmd } from "./kit.js";
+import { S, tc, icon, iconButton, alpha, ago, machineLabel, tilde, base, provider, statusMark, normStatus, stop, current, splitCmd, withRenderSnapshot } from "./kit.js";
 import { MONO, copied, revealTerminal, placedSessionOf } from "./obc.js";
 import { escapeOwner, moveTarget, keepTarget, DETACH_ICON, DETACH_POPUP_TIP } from "./actions.js";
 import { endStep, rowHeights } from "./tail.js";
@@ -391,47 +391,49 @@ export class Viewer {
   }
 
   render(cx) {
-    const t = tc();
-    this.p = props() ?? this.p;
-    if (this.isAttach()) {
-      let sig = "";
-      try { sig = JSON.stringify(keys?.() ?? ""); } catch { sig = ""; }
-      if (sig !== this.keysSig) {
-        const first = this.keysSig === "";
-        this.keysSig = sig;
-        if (!first) cx.timer.after(0, (cx) => this.bindKeys(cx));
+    return withRenderSnapshot(() => {
+      const t = tc();
+      this.p = props() ?? this.p;
+      if (this.isAttach()) {
+        let sig = "";
+        try { sig = JSON.stringify(keys?.() ?? ""); } catch { sig = ""; }
+        if (sig !== this.keysSig) {
+          const first = this.keysSig === "";
+          this.keysSig = sig;
+          if (!first) cx.timer.after(0, (cx) => this.bindKeys(cx));
+        }
+        return v_flex().id("root").size_full().min_h(0).bg(t.chrome).text_color(t.foreground)
+          .track_focus(this.handle)
+          .key_context("ObAttach")
+          .on_action("ob_outline.attach_detach", (_a, cx) => { cx.stop_propagation(); this.close(); })
+          .on_key_down((e, cx) => {
+            if (e.key === "escape") { cx.stop_propagation(); this.close(); }
+          })
+          .child(this.attachHeader(t));
       }
-      return v_flex().id("root").size_full().min_h(0).bg(t.chrome).text_color(t.foreground)
+      const has = this.p.view === "log" ? this.lines.length > 0 : this.entries.length > 0;
+      let plan = null;
+      if (has && this.p.view === "log") {
+        if (this.wantEnd) {
+          this.wantEnd = false;
+          this.toEnd();
+        }
+      } else if (has) {
+        plan = this.transcriptPlan();
+        const step = endStep({ follow: this.follow, want: this.wantEnd, unmeasured: plan.unmeasured });
+        this.wantEnd = step.want;
+        if (step.scroll) this.toEnd();
+      }
+      return v_flex().id("root").size_full().min_h(0).bg(t.background).text_color(t.foreground)
+        .when(Boolean(this.p.overlay), (e) => e.h(POPUP_H))
         .track_focus(this.handle)
-        .key_context("ObAttach")
-        .on_action("ob_outline.attach_detach", (_a, cx) => { cx.stop_propagation(); this.close(); })
         .on_key_down((e, cx) => {
-          if (e.key === "escape") { cx.stop_propagation(); this.close(); }
+          if (e.key === "escape" && escapeOwner(this.p.view) === "close") { cx.stop_propagation(); this.close(); }
         })
-        .child(this.attachHeader(t));
-    }
-    const has = this.p.view === "log" ? this.lines.length > 0 : this.entries.length > 0;
-    let plan = null;
-    if (has && this.p.view === "log") {
-      if (this.wantEnd) {
-        this.wantEnd = false;
-        this.toEnd();
-      }
-    } else if (has) {
-      plan = this.transcriptPlan();
-      const step = endStep({ follow: this.follow, want: this.wantEnd, unmeasured: plan.unmeasured });
-      this.wantEnd = step.want;
-      if (step.scroll) this.toEnd();
-    }
-    return v_flex().id("root").size_full().min_h(0).bg(t.background).text_color(t.foreground)
-      .when(Boolean(this.p.overlay), (e) => e.h(POPUP_H))
-      .track_focus(this.handle)
-      .on_key_down((e, cx) => {
-        if (e.key === "escape" && escapeOwner(this.p.view) === "close") { cx.stop_propagation(); this.close(); }
-      })
-      .on_size_change((s, cx) => { const w = s.width / (settings().zoom || 1); if (Math.abs(w - this.w) > 1) { this.w = w; cx.notify(); } })
-      .child(this.titleBar(t))
-      .child(has ? (this.p.view === "log" ? this.logBody(t) : this.transcriptBody(t, plan)) : this.stateBody(t))
-      .child(this.footer(t));
+        .on_size_change((s, cx) => { const w = s.width / (settings().zoom || 1); if (Math.abs(w - this.w) > 1) { this.w = w; cx.notify(); } })
+        .child(this.titleBar(t))
+        .child(has ? (this.p.view === "log" ? this.logBody(t) : this.transcriptBody(t, plan)) : this.stateBody(t))
+        .child(this.footer(t));
+    });
   }
 }

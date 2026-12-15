@@ -19,7 +19,7 @@
 import { View, div } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import { machines, setShared, agents, nextCommand, settings, props, run, panes } from "herdr";
-import { S, tc, icon, statusMark, liveRecords, machineOf, addrOn, openView, machineLabel, ago, feed, provider, publishDue, tickerChips } from "./kit.js";
+import { S, tc, icon, statusMark, liveRecords, machineOf, addrOn, openView, machineLabel, ago, feed, provider, publishDue, tickerChips, withRenderSnapshot } from "./kit.js";
 import { mainAgentAt } from "./ticker_at.js";
 
 const FAST = 2000;      // a machine with live runs or live records
@@ -265,36 +265,38 @@ export default class Feed extends View {
   // What the ticker can say: each running agent on this computer, with its latest action (kit/ticker.js).
   // Reads only through provider.subagents() and provider.sessions().
   tickerItems() {
-    const f = feed();
-    const working = new Map(agents().filter((a) => a.status === "working").map((a) => [a.address, a]));
-    const items = [];
-    for (const sub of provider.subagents({ machine: null })) {
-      if (!sub.live) continue;
-      const p = provider.of(sub);
-      items.push({
-        key: sub.key,
-        title: sub.title || p?.noun || "Agent",
-        live: true,
-        at: sub.at ?? 0,
-        turns: sub.turns,
-        tool: sub.lastTool ?? null,
-        target: { kind: "outline", key: sub.key },
-      });
-    }
-    for (const s of provider.sessions()) {
-      if (s.machine || !working.has(s.address)) continue;
-      const p = provider.of(s);
-      if (p ? !p.can("title") : !s.title) continue;
-      items.push({
-        key: `main:${s.address}`,
-        title: p?.name ?? "Agent",
-        live: true,
-        at: mainAgentAt(s, f?.touches?.[`term:${s.address}`], Date.now()),
-        tool: s.lastTool ?? null,
-        target: { kind: "pane", terminal: s.address },
-      });
-    }
-    return items;
+    return withRenderSnapshot(() => {
+      const f = feed();
+      const working = new Map(agents().filter((a) => a.status === "working").map((a) => [a.address, a]));
+      const items = [];
+      for (const sub of provider.subagents({ machine: null })) {
+        if (!sub.live) continue;
+        const p = provider.of(sub);
+        items.push({
+          key: sub.key,
+          title: sub.title || p?.noun || "Agent",
+          live: true,
+          at: sub.at ?? 0,
+          turns: sub.turns,
+          tool: sub.lastTool ?? null,
+          target: { kind: "outline", key: sub.key },
+        });
+      }
+      for (const s of provider.sessions()) {
+        if (s.machine || !working.has(s.address)) continue;
+        const p = provider.of(s);
+        if (p ? !p.can("title") : !s.title) continue;
+        items.push({
+          key: `main:${s.address}`,
+          title: p?.name ?? "Agent",
+          live: true,
+          at: mainAgentAt(s, f?.touches?.[`term:${s.address}`], Date.now()),
+          tool: s.lastTool ?? null,
+          target: { kind: "pane", terminal: s.address },
+        });
+      }
+      return items;
+    });
   }
 
   // A click on a chip: a main agent's pane is focused; a subagent's card opens in Outline.
