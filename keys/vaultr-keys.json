@@ -2,6 +2,7 @@
   "layout:vaultr": {
     "ctrl-p": "mod.open:ob-switcher",
     "ctrl-shift-p": "ob-tabs.switcher:commands",
+    "ctrl-shift-n": "ob-tabs.switcher:notes",
     "ctrl-b": "layout.toggle:ob-left",
     "ctrl-shift-b": "layout.toggle:ob-right",
     "ctrl-\\": "pane.split:right",

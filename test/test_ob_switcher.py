@@ -202,7 +202,7 @@ class Arguments(unittest.TestCase):
             "ob-tabs.copy-path", "ob-tabs.copy-address", "ob-tabs.daily",
             "ob-tabs.bookmark", "ob-tabs.back", "ob-tabs.forward", "ob-tabs.last",
             "ob-tabs.settings:hotkeys", "mod.open:ob-settings", "ob-tabs.tab-list",
-            "ob-tabs.new", "ob-tabs.switcher:views", "ob-tabs.switcher:move",
+            "ob-tabs.new", "ob-tabs.switcher:views", "ob-tabs.switcher:move", "ob-tabs.switcher:notes",
             "ob-tabs.open:ob-sessions@reveal", "ob-tabs.toggle:ob-outline", "ob-tabs.toggle:ob-quotas",
             "ob-sessions.collapse-all",
             "ob-sessions.expand-all", "ob-feed.refresh", "ob-graph.fit", "ob-tabs.zen",
@@ -219,7 +219,7 @@ class CommandModeWiring(unittest.TestCase):
     def test_ob_tabs_switcher_accepts_the_commands_mode(self):
         with open(os.path.join(ROOT, "mods", "ob-tabs", "main.js"), encoding="utf-8") as f:
             src = f.read()
-        self.assertIn('["go", "move", "views", "commands"].includes(mode)', src)
+        self.assertIn('["go", "move", "views", "commands", "notes"].includes(mode)', src)
 
     def test_switcher_opens_in_command_mode_from_props(self):
         with open(os.path.join(ROOT, "mods", "ob-switcher", "main.js"), encoding="utf-8") as f:
@@ -251,13 +251,13 @@ def run_modes(body):
 class OneModeSystem(unittest.TestCase):
     """Everything (go), Views, Commands: one cycle for Tab, one prefix rule for ">", one header, one hint."""
 
-    def test_tab_cycles_everything_views_commands(self):
-        self.assertEqual(run_modes('return [M.nextMode("go"), M.nextMode("views"), M.nextMode("commands")];'),
-                         ["views", "commands", "go"])
+    def test_tab_cycles_everything_views_commands_notes(self):
+        self.assertEqual(run_modes('return [M.nextMode("go"), M.nextMode("views"), M.nextMode("commands"), M.nextMode("notes")];'),
+                         ["views", "commands", "notes", "go"])
 
     def test_shift_tab_goes_backwards(self):
-        self.assertEqual(run_modes('return [M.nextMode("go", -1), M.nextMode("views", -1), M.nextMode("commands", -1)];'),
-                         ["commands", "go", "views"])
+        self.assertEqual(run_modes('return [M.nextMode("go", -1), M.nextMode("views", -1), M.nextMode("commands", -1), M.nextMode("notes", -1)];'),
+                         ["notes", "go", "views", "commands"])
 
     def test_typing_greater_than_enters_commands_from_any_mode(self):
         self.assertEqual(run_modes('return M.modeForQuery("views", null, ">");'), {"mode": "commands", "base": "views"})
@@ -282,8 +282,8 @@ class OneModeSystem(unittest.TestCase):
                          ["Sessions", "Views", "Commands"])
 
     def test_footer_says_where_tab_goes_next(self):
-        self.assertEqual(run_modes('return [M.tabHint("go"), M.tabHint("views"), M.tabHint("commands")];'),
-                         ["→ Views", "→ Commands", "→ Sessions"])
+        self.assertEqual(run_modes('return [M.tabHint("go"), M.tabHint("views"), M.tabHint("commands"), M.tabHint("notes")];'),
+                         ["→ Views", "→ Commands", "→ Notes", "→ Sessions"])
 
     def test_placeholder_per_mode(self):
         self.assertEqual(run_modes('return [M.placeholder("go"), M.placeholder("views"), M.placeholder("commands")];'),
@@ -767,8 +767,8 @@ class SessionsModeAndFullSearch(unittest.TestCase):
                 encoding="utf-8",
             )
             Path(folder, "herdr.js").write_text(
-                "export const state = { ran: [], closed: [] };\n"
-                "export const props = () => ({ mode: 'go', overlay: 'sw-ov' });\n"
+                "export const state = { ran: [], closed: [], mode: 'go' };\n"
+                "export const props = () => ({ mode: state.mode, overlay: 'sw-ov' });\n"
                 "export const run = (a, b) => state.ran.push([a, b]);\n"
                 "export const closeOverlay = (ov) => state.closed.push(ov);\n"
                 "export const nextCommand = () => new Promise(() => {});\n"
@@ -1031,9 +1031,9 @@ class NotesModePrefix(unittest.TestCase):
                                    'M.queryForMode("notes", "> zen")];'),
                          ["[[wiki", "[[", "wiki", "> wiki", "[[zen"])
 
-    def test_notes_is_outside_the_tab_cycle_and_tab_leaves_it(self):
-        self.assertEqual(run_modes('return M.MODES;'), ["go", "views", "commands"])
-        self.assertEqual(run_modes('return [M.nextMode("notes"), M.tabHint("notes")];'), ["go", "→ Sessions"])
+    def test_notes_is_a_mode_of_its_own_in_the_header_and_the_tab_cycle(self):
+        # The header draws one segment per entry of MODES, and Tab walks the same list.
+        self.assertEqual(run_modes('return M.MODES;'), ["go", "views", "commands", "notes"])
 
     def test_header_placeholder_and_rows(self):
         self.assertEqual(run_modes('return [M.headerLabel("notes"), M.placeholder("notes")];'), ["Notes", "Link a note…"])
@@ -1222,6 +1222,50 @@ class NotesModeInTheSwitcher(unittest.TestCase):
             "console.log(JSON.stringify([a, sw.mode]));\n"
         )
         self.assertEqual(got, ["notes", "go"])
+
+
+@unittest.skipUnless(NODE, "node is not installed")
+class NotesAsAModeOfItsOwn(unittest.TestCase):
+    """Notes is a mode like Commands: its own key (ob-tabs.switcher:notes), a header segment, a place in the Tab cycle."""
+
+    def run_switcher(self, script):
+        return SessionsModeAndFullSearch._run_switcher(self, NotesModeInTheSwitcher.SETUP + script)
+
+    def test_opened_in_notes_mode_it_lists_the_vault_at_once(self):
+        got = self.run_switcher(
+            "state.mode = 'notes';\n"
+            "const loads = [];\n"
+            "const cx3 = { ...cx2, spawn: (fn) => loads.push(fn(cx3)) };\n"
+            "const sw2 = new Switcher();\n"
+            "sw2.init({}, cx3);\n"
+            "await Promise.race([Promise.all(loads.slice(1)), new Promise((r) => setTimeout(r, 200))]);\n"
+            "console.log(JSON.stringify({ mode: sw2.mode, base: sw2.base, query: sw2.query, value: sw2.input.value(),\n"
+            "  listed: sw2.notes !== null }));\n"
+        )
+        self.assertEqual(got, {"mode": "notes", "base": "go", "query": "[[", "value": "[[", "listed": True})
+
+    def test_the_mode_command_selects_notes(self):
+        # ob-tabs sends ob-switcher.mode:notes to a switcher that is already open.
+        got = self.run_switcher(
+            "sw.command('query:beta', cx2);\n"
+            "sw.command('mode:notes', cx2);\n"
+            "console.log(JSON.stringify({ mode: sw.mode, query: sw.query, rows: sw.rows().map((r) => r.item?.key ?? r.head) }));\n"
+        )
+        self.assertEqual(got, {"mode": "notes", "query": "[[beta", "rows": ["note:wiki/tools/Beta.md"]})
+
+    def test_tab_goes_from_commands_to_notes_and_on_to_sessions_keeping_the_text(self):
+        got = self.run_switcher(
+            "sw.command('query:> beta', cx2);\n"
+            "const seen = [[sw.mode, sw.query]];\n"
+            "sw.command('tab', cx2); seen.push([sw.mode, sw.query]);\n"
+            "sw.command('tab', cx2); seen.push([sw.mode, sw.query]);\n"
+            "console.log(JSON.stringify(seen));\n"
+        )
+        self.assertEqual(got, [["commands", "> beta"], ["notes", "[[beta"], ["go", "beta"]])
+
+    def test_ob_tabs_documents_the_notes_mode(self):
+        src = Path(ROOT, "mods", "ob-tabs", "main.js").read_text(encoding="utf-8")
+        self.assertIn("switcher[:go|move|views|commands|notes]", src)
 
 
 if __name__ == "__main__":

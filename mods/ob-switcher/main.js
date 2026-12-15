@@ -3,15 +3,16 @@
 // (terminal screens, history & transcripts) via the Full Search row or Cmd/Ctrl+Enter.
 // Empty query: Recent visits, then Bookmarks, then every other tab. Modes (modes.js is the rule set):
 // Sessions (default), Views (sidebar views only), Commands (Vaultr and Herdr commands; ctrl-shift-p,
-// or ">" typed in any mode), and Move (ctrl-shift-m: move the active tab). Tab cycles Sessions, Views, Commands.
-// Notes ("[[" typed in any mode; notes.js): the vault's notes, newest first; Enter pastes a [[link]] to the chosen
-// note into the terminal the switcher opened over, without submitting it (copied instead when there is none).
+// or ">" typed in any mode), Notes (ctrl-shift-n, or "[[" typed in any mode), and Move (ctrl-shift-m: move the
+// active tab). Tab cycles Sessions, Views, Commands, Notes.
+// Notes (notes.js): the vault's notes, newest first; Enter pastes a [[link]] to the chosen note into the terminal
+// the switcher opened over, without submitting it (copied instead when there is none).
 //
 // Keys: ↑/↓ (PgUp/PgDn) move, Enter open, Shift+Enter create a tab named like the query,
 // Ctrl/Cmd+Enter run Full Search for the query in ob-search (or open to the right for terminal rows),
 // Tab cycles the modes (Shift+Tab backwards), Esc closes.
 // Commands (ob-switcher.<cmd>, the test path; no keyboard in tests):
-//   mode:<go|views|commands|move>  query:<text>  down  up  enter  close
+//   mode:<go|views|commands|notes|move>  query:<text>  down  up  enter  close
 //   create (= Shift+Enter)  open-right (= Ctrl+Enter)  tab (= Tab)
 
 import { View, div } from "gpui-kit";
@@ -42,7 +43,7 @@ const q = (s) => `“${s}”`;
 export default class Switcher extends View {
   init(_p, cx) {
     const m = props()?.mode;
-    this.mode = ["move", "views", "commands"].includes(m) ? m : "go";
+    this.mode = ["move", "views", "commands", "notes"].includes(m) ? m : "go";
     // The mode a ">" came from (Everything or Views): deleting the ">" goes back there.
     this.base = this.mode === "views" ? "views" : "go";
     this.query = "";
@@ -52,6 +53,17 @@ export default class Switcher extends View {
     this.scroll = ScrollHandle.new();
     this.handle = cx.focus_handle();
     this.keysSig = "";
+    // Notes mode. The terminal a link goes to is the one that had the keyboard when the switcher opened over it.
+    // The vault is listed once, the first time Notes is shown: this.notes is null until then, { root, files, error }.
+    this.target = current().terminal ?? null;
+    this.notes = null;
+    this.noteCache = null;
+    const wanted = new Promise((start) => { this.wantNotes = start; });
+    cx.spawn(async (cx) => {
+      await wanted;
+      this.notes = await loadNotes({ exec, readTextFile, appHome: appHome(), home: home() });
+      cx.notify();
+    });
     const hasBindKeys = typeof cx.bind_keys === "function";
     this.bindKeys(cx);
     // One input per mode (an InputState's placeholder is fixed); a mode change swaps them, keeping the text.
@@ -71,6 +83,7 @@ export default class Switcher extends View {
     }
     this.input = this.inputs[this.mode];
     if (m === "commands") { this.query = ">"; this.input.set_value(">"); }
+    if (m === "notes") { this.query = "[["; this.input.set_value("[["); this.wantNotes(); }
     // If another ob-switcher overlay is already open (e.g. opened via mod.open:ob-switcher), ask it to close.
     const myOverlay = props()?.overlay;
     if (myOverlay) run(`ob-switcher.dedupe:${myOverlay}`);
@@ -82,17 +95,6 @@ export default class Switcher extends View {
         try { this.command(c, cx); } catch (e) { console.log(`ob-switcher: ${c} failed: ${e?.stack ?? e}`); }
         cx.notify();
       }
-    });
-    // Notes mode. The terminal a link goes to is the one that had the keyboard when the switcher opened over it.
-    // The vault is listed once, the first time "[[" is typed: this.notes is null until then, { root, files, error }.
-    this.target = current().terminal ?? null;
-    this.notes = null;
-    this.noteCache = null;
-    const wanted = new Promise((start) => { this.wantNotes = start; });
-    cx.spawn(async (cx) => {
-      await wanted;
-      this.notes = await loadNotes({ exec, readTextFile, appHome: appHome(), home: home() });
-      cx.notify();
     });
   }
 
@@ -170,11 +172,11 @@ export default class Switcher extends View {
     this.at = this.firstPick();
     this.reveal();
   }
-  // Select a mode from Tab, the header or a command: Commands keeps the mode it came from as its base.
+  // Select a mode from Tab, the header or a command: Commands and Notes keep the mode they came from as their base.
   select(m) {
     if (m === this.mode) return;
-    if (m === "commands" && !isPrefixMode(this.mode)) this.base = this.mode;
-    if (m !== "commands" && isPrefixMode(this.mode)) this.base = m;
+    if (isPrefixMode(m) && !isPrefixMode(this.mode)) this.base = this.mode;
+    if (!isPrefixMode(m) && isPrefixMode(this.mode)) this.base = m;
     this.setMode(m, queryForMode(m, this.query));
   }
   // Tab (step 1) or Shift+Tab (step -1).

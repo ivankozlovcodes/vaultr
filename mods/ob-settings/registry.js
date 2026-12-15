@@ -22,6 +22,7 @@ export {
 const OB = [
   ["mod.open:ob-switcher", "Open quick switcher", ["ctrl-p"], "Quick switcher: Open quick switcher (yours: Ctrl+P)"],
   ["ob-tabs.switcher:commands", "Open command palette", ["ctrl-shift-p"], "Command palette: Open command palette (yours: Ctrl+Shift+P)"],
+  ["ob-tabs.switcher:notes", "Link a note", ["ctrl-shift-n"], null],
   ["layout.toggle:ob-left", "Toggle left sidebar", ["ctrl-b"], "Toggle left sidebar (yours: Ctrl+B)"],
   ["layout.toggle:ob-right", "Toggle right sidebar", ["ctrl-shift-b"], "Toggle right sidebar (yours: Ctrl+Shift+B)"],
   ["pane.split:right", "Split right", ["ctrl-\\"], "Split vertically (yours: Ctrl+\\)"],

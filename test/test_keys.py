@@ -124,6 +124,16 @@ class CommandPaletteKey(unittest.TestCase):
         self.assertIn('"ctrl-shift-p"', line)
 
 
+class NotesModeKey(unittest.TestCase):
+    def test_ctrl_shift_n_in_the_layout_opens_the_switcher_in_notes_mode(self):
+        self.assertEqual(KEYS["layout:vaultr"].get("ctrl-shift-n"), "ob-tabs.switcher:notes")
+
+    def test_hotkey_row_names_ctrl_shift_n_on_the_notes_mode(self):
+        line = next((l for l in REGISTRY.splitlines() if '"ob-tabs.switcher:notes"' in l), "")
+        self.assertIn('"ctrl-shift-n"', line)
+        self.assertIn('"Link a note"', line)
+
+
 PLATFORM_KEYS = os.path.join(ROOT, "mods", "ob-settings", "platform_keys.js")
 
 

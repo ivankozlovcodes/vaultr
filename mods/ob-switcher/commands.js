@@ -21,6 +21,7 @@ export const VAULTR_COMMANDS = [
   { route: "ob-tabs.open:ob-sessions@reveal", label: "Reveal active session", context: "Sessions: Reveal current tab", words: "reveal active session files", icon: "locate" },
   { route: "ob-tabs.switcher:move", label: "Move tab to another space", context: "Tabs: Reorder or move tab", words: "move tab space reorder", icon: "move" },
   { route: "ob-tabs.switcher:views", label: "Switch views", context: "Views: Open view switcher", words: "switch views panel", icon: "layers" },
+  { route: "ob-tabs.switcher:notes", label: "Link a note", context: "Notes: Paste a link to a vault note", words: "link note vault wikilink insert", icon: "file-text" },
   { route: "ob-tabs.copy-path", label: "Copy path", context: "Tab: Copy working directory", words: "copy path directory folder", icon: "copy" },
   { route: "ob-tabs.copy-address", label: "Copy terminal address", context: "Tab: Copy terminal address", words: "copy terminal address", icon: "terminal" },
   { route: "ob-tabs.daily", label: "Open today's daily note", context: "Daily notes: Open today", words: "daily note today journal", icon: "calendar" },

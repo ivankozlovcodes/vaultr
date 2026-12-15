@@ -10,7 +10,7 @@
 //
 // Commands (ob-tabs.<cmd>):
 //   router (5.3): open:<child>[@intent]  toggle:<child>[@intent]  back  forward  last
-//                 switcher[:go|move|views|commands]  copy-path  copy-address  daily  bookmark[:<tabId>]
+//                 switcher[:go|move|views|commands|notes]  copy-path  copy-address  daily  bookmark[:<tabId>]
 //                 tab-list  new  settings[:<tab>] (ob-settings, on that tab if given)  feedback
 //   tab bar:      menu:<tabId>  move-to:<tabId>  scroll:<-n|+n>
 //
@@ -266,7 +266,7 @@ export default class Tabs extends View {
   // The quick switcher, at the top center of the window like Obsidian's.
   // Close any prior switcher overlay we opened before opening a new one so switching modes never stacks duplicates.
   switcher(mode) {
-    const m = ["go", "move", "views", "commands"].includes(mode) ? mode : "go";
+    const m = ["go", "move", "views", "commands", "notes"].includes(mode) ? mode : "go";
     if (this.switcherOverlayId) closeOverlay(this.switcherOverlayId);
     this.switcherOverlayId = openOverlay({ mod: "ob-switcher", kind: "popup", at: "top", offset: 48, width: 660, height: 0.72, props: { mode: m } });
     run(`ob-switcher.mode:${m}`);

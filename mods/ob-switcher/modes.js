@@ -1,13 +1,13 @@
 // The quick switcher's modes, as pure functions (no Herdr or gpui imports; test/test_ob_switcher.py runs them under
-// node). One mode system: Sessions ("go"), Views ("views") and Commands ("commands"), plus Notes ("notes").
+// node). One mode system: Sessions ("go"), Views ("views"), Commands ("commands") and Notes ("notes").
 //
-// - Tab cycles Sessions -> Views -> Commands -> Sessions (Shift+Tab backwards). Move is its own entry point.
+// - Tab cycles Sessions -> Views -> Commands -> Notes -> Sessions (Shift+Tab backwards). Move is its own entry point.
 // - Typing ">" as the first character, in any mode, enters Commands; deleting it returns to the mode you came from.
-// - Typing "[[" first, in any mode, enters Notes (the vault's notes, to link one); it is outside the Tab cycle, and
-//   deleting the brackets or pressing Tab leaves it.
+// - Typing "[[" first, in any mode, enters Notes (the vault's notes, to link one); deleting the brackets returns to
+//   the mode you came from.
 // - The header names the current mode, the footer says where Tab goes next, and the placeholder says what to type.
 
-export const MODES = ["go", "views", "commands"];
+export const MODES = ["go", "views", "commands", "notes"];
 export const LABEL = { go: "Sessions", views: "Views", commands: "Commands", move: "Move", notes: "Notes" };
 export const PLACEHOLDER = {
   go: "Go to a session tab…",
