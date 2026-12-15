@@ -5,9 +5,10 @@ import json
 import re
 import shutil
 import subprocess
+import tempfile
 import unittest
 from pathlib import Path
-from node_stub import call_module
+from node_stub import call_module, local_imports, run_module
 
 ROOT = home_guard.ROOT
 ZEN = Path(ROOT, "mods", "ob-tabs", "zen.js")
@@ -330,6 +331,160 @@ class OpenPlan(unittest.TestCase):
         body = src[src.index("  tabMenu(space, tab) {"):]
         body = body[:body.index("\n  }\n")]
         self.assertRegex(body, r'label: "Copy path"[^\n]*kbd: bindingFor\("ob-tabs\.copy-path"\)')
+
+
+@unittest.skipUnless(NODE, "node is not installed")
+class NewMenuAndFeedbackOverlays(unittest.TestCase):
+    """ob-tabs.new, the tab bar + button, and ob-tabs.feedback never stack duplicate overlays,
+    and command-opened new-menu anchors explicitly below the tab bar instead of at (0, 0)."""
+
+    def _run_tabs_script(self, body):
+        mod_dir = Path(ROOT, "mods", "ob-tabs")
+        with tempfile.TemporaryDirectory(prefix="ob-tabs-overlay-") as tmp:
+            p = Path(tmp)
+            for f in mod_dir.glob("*.js"):
+                if f.name == "feedback_capture.js":
+                    continue
+                txt = local_imports(f.read_text(encoding="utf-8"))
+                (p / f.name).write_text(txt, encoding="utf-8")
+            (p / "feedback_capture.js").write_text(
+                "export async function captureFeedbackState() { return { capturedAt: 12345 }; }\n",
+                encoding="utf-8",
+            )
+            (p / "gpui-kit.js").write_text(
+                "export class View {}\n"
+                "function makeEl(kind) {\n"
+                "  const node = { kind, id: null, onClick: null, children: [] };\n"
+                "  const proxy = new Proxy(() => proxy, {\n"
+                "    get(_t, prop) {\n"
+                "      if (prop === '__node') return node;\n"
+                "      if (prop === 'id') return (v) => { node.id = v; globalThis.__BY_ID__[v] = node; return proxy; };\n"
+                "      if (prop === 'on_click') return (fn) => { node.onClick = fn; return proxy; };\n"
+                "      if (prop === 'when') return (cond, fn) => (cond ? fn(proxy) : proxy);\n"
+                "      return () => proxy;\n"
+                "    },\n"
+                "  });\n"
+                "  return proxy;\n"
+                "}\n"
+                "export const div = () => makeEl('div');\n"
+                "export const svg = () => makeEl('svg');\n"
+                "export const image = () => makeEl('image');\n",
+                encoding="utf-8",
+            )
+            (p / "gpui-base.js").write_text(
+                "import { div } from './gpui-kit.js';\n"
+                "export const h_flex = () => div();\n"
+                "export const v_flex = () => div();\n",
+                encoding="utf-8",
+            )
+            (p / "herdr.js").write_text(
+                "let seq = 0;\n"
+                "const live = new Map();\n"
+                "const events = [];\n"
+                "globalThis.__OVERLAY_EVENTS__ = events;\n"
+                "globalThis.__LIVE_OVERLAYS__ = live;\n"
+                "export const theme = () => ({ background: '#000', foreground: '#fff', muted: '#888', dim: '#666', hover: '#222', border: '#333', chrome: '#111', accent: '#09f' });\n"
+                "export const run = () => {};\n"
+                "export const exec = async () => ({ code: 0, stdout: '' });\n"
+                "export const openOverlay = (spec) => {\n"
+                "  const id = `ov-${++seq}`;\n"
+                "  live.set(id, spec);\n"
+                "  events.push({ op: 'open', id, spec });\n"
+                "  return id;\n"
+                "};\n"
+                "export const closeOverlay = (id) => {\n"
+                "  live.delete(id);\n"
+                "  events.push({ op: 'close', id });\n"
+                "  return null;\n"
+                "};\n"
+                "export const layout = () => ({ id: 'root', type: 'row', children: [] });\n"
+                "export const shared = () => null;\n"
+                "export const setShared = () => {};\n"
+                "export const keys = () => [];\n"
+                "export const spaces = () => [{ id: 'sp1', name: 'work', active: true, tabs: [{ id: 'tb1', name: 'main', active: true }] }];\n"
+                "export const agents = () => [];\n"
+                "export const terminals = () => [];\n"
+                "export const panes = () => [];\n"
+                "export const focused = () => ({ space: 'sp1', tab: 'tb1', pane: 'p1' });\n"
+                "export const settings = () => ({ zoom: 1 });\n"
+                "export const notify = () => {};\n"
+                "export const readTextFile = async () => null;\n"
+                "export const writeTextFile = async () => {};\n"
+                "export const home = () => '/srv/home';\n"
+                "export const appHome = () => '/app';\n"
+                "export const window = () => ({ platform: 'linux', buttons: false });\n"
+                "export const nextCommand = () => new Promise(() => {});\n",
+                encoding="utf-8",
+            )
+            code = (
+                "globalThis.__BY_ID__ = {};\n"
+                "globalThis.localStorage = { getItem: () => null, setItem: () => {} };\n"
+                f"import Tabs from {(p / 'main.js').as_uri()!r};\n"
+                "const v = new Tabs();\n"
+                "const cx = { spawn() {}, notify() {}, stop_propagation() {}, timer: { every() {}, after() {} } };\n"
+                "v.init({}, cx);\n"
+                "v.render(cx);\n"
+                f"{body}\n"
+                "console.log(JSON.stringify({\n"
+                "  events: globalThis.__OVERLAY_EVENTS__,\n"
+                "  live: [...globalThis.__LIVE_OVERLAYS__.entries()],\n"
+                "}));\n"
+            )
+            return run_module(code)
+
+    def test_ob_tabs_new_twice_dedupes_and_positions_at_top_below_tab_bar(self):
+        res = self._run_tabs_script(
+            'await v.command("new", cx);\n'
+            'await v.command("new", cx);\n'
+        )
+        events = res["events"]
+        live = res["live"]
+        self.assertEqual(len(live), 1, f"expected 1 live new-menu overlay, got {live}")
+        self.assertEqual([e["op"] for e in events], ["open", "close", "open"])
+        self.assertEqual(events[1]["id"], events[0]["id"])
+        for open_ev in (events[0], events[2]):
+            spec = open_ev["spec"]
+            self.assertEqual(spec["mod"], "new-menu")
+            self.assertEqual(spec["kind"], "popup")
+            self.assertEqual(spec.get("at"), "top")
+            self.assertIsInstance(spec.get("offset"), (int, float))
+            self.assertGreaterEqual(spec["offset"], 40)
+
+    def test_plus_button_and_command_share_dedupe_while_click_keeps_pointer_anchoring(self):
+        res = self._run_tabs_script(
+            'const plus = globalThis.__BY_ID__["new"];\n'
+            'if (!plus || !plus.onClick) throw new Error("missing + button onClick");\n'
+            'await v.command("new", cx);\n'
+            'plus.onClick({}, cx);\n'
+            'plus.onClick({}, cx);\n'
+            'await v.command("new", cx);\n'
+        )
+        events = res["events"]
+        live = res["live"]
+        self.assertEqual(len(live), 1, f"expected 1 live new-menu overlay, got {live}")
+        self.assertEqual(
+            [e["op"] for e in events],
+            ["open", "close", "open", "close", "open", "close", "open"],
+        )
+        # Click-opened popups omit `at` so Herdr anchors at the pointer.
+        self.assertNotIn("at", events[2]["spec"])
+        self.assertNotIn("at", events[4]["spec"])
+        # Command-opened popups anchor explicitly at top below the tab bar.
+        self.assertEqual(events[0]["spec"].get("at"), "top")
+        self.assertEqual(events[6]["spec"].get("at"), "top")
+
+    def test_feedback_command_twice_closes_previous_dialog_before_reopening(self):
+        res = self._run_tabs_script(
+            'await v.command("feedback", cx);\n'
+            'await v.command("feedback", cx);\n'
+        )
+        events = res["events"]
+        live = res["live"]
+        self.assertEqual(len(live), 1, f"expected 1 live ob-feedback overlay, got {live}")
+        self.assertEqual([e["op"] for e in events], ["open", "close", "open"])
+        self.assertEqual(events[1]["id"], events[0]["id"])
+        self.assertEqual(events[0]["spec"]["mod"], "ob-feedback")
+        self.assertEqual(events[2]["spec"]["mod"], "ob-feedback")
 
 
 if __name__ == "__main__":
