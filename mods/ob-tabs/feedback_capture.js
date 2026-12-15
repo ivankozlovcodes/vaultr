@@ -7,7 +7,25 @@ import {
   writeTextFile,
 } from "herdr";
 import { provider } from "./kit.js";
-import { runFeedbackCapture } from "./feedback_bundle.js";
+import { runFeedbackCapture, herdrAppCandidates } from "./feedback_bundle.js";
+
+export async function isFeedbackOverlayOpen(overrides = {}) {
+  const execFn = overrides.exec ?? exec;
+  const homeDir = typeof overrides.home === "function" ? overrides.home() : home();
+  const win = typeof overrides.window === "function" ? overrides.window() : appWindow();
+  const platform = win?.platform ?? "linux";
+  for (const cmd of herdrAppCandidates(homeDir, platform)) {
+    try {
+      const res = await execFn(cmd, ["status"], { timeout: 1500 });
+      if (res?.code !== 0) continue;
+      const status = JSON.parse(String(res.stdout ?? ""));
+      return Array.isArray(status?.overlays) && status.overlays.includes("ob-feedback");
+    } catch {
+      // Try next candidate; fall through to false when status is unavailable.
+    }
+  }
+  return false;
+}
 
 export function captureFeedbackState(overrides = {}) {
   return runFeedbackCapture({

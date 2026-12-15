@@ -29,7 +29,7 @@ import { zenPlan } from "./zen.js";
 import { openPlan } from "./open.js";
 import { isSettingsOpen } from "./settings_open.js";
 import { detachItem } from "./detach.js";
-import { captureFeedbackState } from "./feedback_capture.js";
+import { captureFeedbackState, isFeedbackOverlayOpen } from "./feedback_capture.js";
 import {
   S, NODE, tc, alpha, icon, iconButton, statusMark, normStatus, tabLabel, findNode, programIcon,
   openMenu, copyText, ago, current, place, toggleBookmark, isBookmarked, chordLabel, bindingFor, stop,
@@ -231,13 +231,19 @@ export default class Tabs extends View {
     run("mod.open", { name: "ob-settings" });
   }
 
+  // Ignore triggers while ob-feedback is already open or a capture is in flight so the modal
+  // is never stacked, re-captured inside itself, or reset over an in-progress draft.
   async feedback() {
+    if (this.feedbackPending) return;
+    this.feedbackPending = true;
     try {
+      if (await isFeedbackOverlayOpen()) return;
       const capture = await captureFeedbackState();
-      if (this.feedbackOverlayId) closeOverlay(this.feedbackOverlayId);
-      this.feedbackOverlayId = openOverlay({ mod: "ob-feedback", kind: "dialog", width: 680, height: 580, props: { capturedAt: capture.capturedAt } });
+      openOverlay({ mod: "ob-feedback", kind: "dialog", width: 680, height: 580, props: { capturedAt: capture.capturedAt } });
     } catch (e) {
       notify({ title: "Could not capture feedback", body: String(e?.message ?? e), level: "error", timeout: 4000 });
+    } finally {
+      this.feedbackPending = false;
     }
   }
 

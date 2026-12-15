@@ -335,20 +335,19 @@ class OpenPlan(unittest.TestCase):
 
 @unittest.skipUnless(NODE, "node is not installed")
 class NewMenuAndFeedbackOverlays(unittest.TestCase):
-    """ob-tabs.new, the tab bar + button, and ob-tabs.feedback never stack duplicate overlays,
-    and command-opened new-menu anchors explicitly below the tab bar instead of at (0, 0)."""
+    """ob-tabs.new and the tab bar + button never stack duplicate overlays (and command-opened new-menu anchors
+    explicitly below the tab bar); ob-tabs.feedback is a no-op while ob-feedback is open or capturing."""
 
     def _run_tabs_script(self, body):
         mod_dir = Path(ROOT, "mods", "ob-tabs")
         with tempfile.TemporaryDirectory(prefix="ob-tabs-overlay-") as tmp:
             p = Path(tmp)
             for f in mod_dir.glob("*.js"):
-                if f.name == "feedback_capture.js":
-                    continue
-                txt = local_imports(f.read_text(encoding="utf-8"))
+                txt = local_imports(f.read_text(encoding="utf-8"), fs="./fs-stub.js")
                 (p / f.name).write_text(txt, encoding="utf-8")
-            (p / "feedback_capture.js").write_text(
-                "export async function captureFeedbackState() { return { capturedAt: 12345 }; }\n",
+            (p / "fs-stub.js").write_text(
+                "export async function unlink() {}\n"
+                "export async function readdir() { return []; }\n",
                 encoding="utf-8",
             )
             (p / "gpui-kit.js").write_text(
@@ -381,11 +380,34 @@ class NewMenuAndFeedbackOverlays(unittest.TestCase):
                 "let seq = 0;\n"
                 "const live = new Map();\n"
                 "const events = [];\n"
+                "const execCalls = [];\n"
+                "const shots = new Set();\n"
                 "globalThis.__OVERLAY_EVENTS__ = events;\n"
                 "globalThis.__LIVE_OVERLAYS__ = live;\n"
+                "globalThis.__EXEC_CALLS__ = execCalls;\n"
                 "export const theme = () => ({ background: '#000', foreground: '#fff', muted: '#888', dim: '#666', hover: '#222', border: '#333', chrome: '#111', accent: '#09f' });\n"
                 "export const run = () => {};\n"
-                "export const exec = async () => ({ code: 0, stdout: '' });\n"
+                "export const exec = async (cmd, args = []) => {\n"
+                "  execCalls.push({ cmd, args });\n"
+                "  if (cmd === 'mkdir' || cmd === 'rm') return { code: 0, stdout: '', stderr: '' };\n"
+                "  if (cmd === 'test' && args[0] === '-s') return { code: shots.has(args[1]) ? 0 : 1, stdout: '', stderr: '' };\n"
+                "  if (cmd === 'herdr-app' || cmd.endsWith('/herdr-app')) {\n"
+                "    const sub = args[0];\n"
+                "    if (sub === 'status') {\n"
+                "      if (globalThis.__STATUS_HANDLER__) return await globalThis.__STATUS_HANDLER__(cmd, args);\n"
+                "      const overlays = [...live.values()].map((s) => s.mod);\n"
+                "      return { code: 0, stdout: JSON.stringify({ layout: 'vaultr', overlays, errors: [] }), stderr: '' };\n"
+                "    }\n"
+                "    if (sub === 'shot') {\n"
+                "      if (globalThis.__ON_SHOT_START__) globalThis.__ON_SHOT_START__(args[1]);\n"
+                "      if (globalThis.__SHOT_GATE__) await globalThis.__SHOT_GATE__;\n"
+                "      shots.add(args[1]);\n"
+                "      return { code: 0, stdout: args[1] + '\\n', stderr: '' };\n"
+                "    }\n"
+                "    if (sub === 'ls') return { code: 0, stdout: JSON.stringify({ spaces: [] }), stderr: '' };\n"
+                "  }\n"
+                "  return { code: 0, stdout: '', stderr: '' };\n"
+                "};\n"
                 "export const openOverlay = (spec) => {\n"
                 "  const id = `ov-${++seq}`;\n"
                 "  live.set(id, spec);\n"
@@ -398,6 +420,7 @@ class NewMenuAndFeedbackOverlays(unittest.TestCase):
                 "  return null;\n"
                 "};\n"
                 "export const layout = () => ({ id: 'root', type: 'row', children: [] });\n"
+                "export const layouts = () => ['vaultr'];\n"
                 "export const shared = () => null;\n"
                 "export const setShared = () => {};\n"
                 "export const keys = () => [];\n"
@@ -405,6 +428,8 @@ class NewMenuAndFeedbackOverlays(unittest.TestCase):
                 "export const agents = () => [];\n"
                 "export const terminals = () => [];\n"
                 "export const panes = () => [];\n"
+                "export const machines = () => [];\n"
+                "export const updates = () => ({ app: { version: '0.1.18' }, core: { version: '0.1.18' } });\n"
                 "export const focused = () => ({ space: 'sp1', tab: 'tb1', pane: 'p1' });\n"
                 "export const settings = () => ({ zoom: 1 });\n"
                 "export const notify = () => {};\n"
@@ -428,6 +453,7 @@ class NewMenuAndFeedbackOverlays(unittest.TestCase):
                 "console.log(JSON.stringify({\n"
                 "  events: globalThis.__OVERLAY_EVENTS__,\n"
                 "  live: [...globalThis.__LIVE_OVERLAYS__.entries()],\n"
+                "  execCalls: globalThis.__EXEC_CALLS__,\n"
                 "}));\n"
             )
             return run_module(code)
@@ -473,18 +499,70 @@ class NewMenuAndFeedbackOverlays(unittest.TestCase):
         self.assertEqual(events[0]["spec"].get("at"), "top")
         self.assertEqual(events[6]["spec"].get("at"), "top")
 
-    def test_feedback_command_twice_closes_previous_dialog_before_reopening(self):
+    def test_feedback_while_open_is_noop_and_does_not_capture_or_reopen(self):
         res = self._run_tabs_script(
             'await v.command("feedback", cx);\n'
             'await v.command("feedback", cx);\n'
         )
         events = res["events"]
         live = res["live"]
+        shots = [c for c in res["execCalls"] if c["args"] and c["args"][0] == "shot"]
+        self.assertEqual(len(shots), 1, f"second feedback while open must not re-run shot, got {shots}")
         self.assertEqual(len(live), 1, f"expected 1 live ob-feedback overlay, got {live}")
-        self.assertEqual([e["op"] for e in events], ["open", "close", "open"])
-        self.assertEqual(events[1]["id"], events[0]["id"])
+        self.assertEqual([e["op"] for e in events], ["open"])
         self.assertEqual(events[0]["spec"]["mod"], "ob-feedback")
-        self.assertEqual(events[2]["spec"]["mod"], "ob-feedback")
+        self.assertEqual(live[0][0], events[0]["id"])
+
+    def test_feedback_concurrent_calls_capture_once_and_open_one_dialog(self):
+        res = self._run_tabs_script(
+            'let releaseShot;\n'
+            'let shotStarted;\n'
+            'const started = new Promise((r) => { shotStarted = r; });\n'
+            'globalThis.__SHOT_GATE__ = new Promise((r) => { releaseShot = r; });\n'
+            'globalThis.__ON_SHOT_START__ = () => shotStarted();\n'
+            'const p1 = v.command("feedback", cx);\n'
+            'await started;\n'
+            'const p2 = v.command("feedback", cx);\n'
+            'releaseShot();\n'
+            'await Promise.all([p1, p2]);\n'
+        )
+        events = res["events"]
+        live = res["live"]
+        shots = [c for c in res["execCalls"] if c["args"] and c["args"][0] == "shot"]
+        self.assertEqual(len(shots), 1, f"concurrent feedback calls must capture once, got {shots}")
+        self.assertEqual(len(live), 1, f"expected 1 live ob-feedback overlay, got {live}")
+        self.assertEqual([e["op"] for e in events], ["open"])
+        self.assertEqual(events[0]["spec"]["mod"], "ob-feedback")
+
+    def test_feedback_reopens_cleanly_after_dialog_closes(self):
+        res = self._run_tabs_script(
+            'await v.command("feedback", cx);\n'
+            'globalThis.__LIVE_OVERLAYS__.clear();\n'
+            'await v.command("feedback", cx);\n'
+        )
+        events = res["events"]
+        live = res["live"]
+        shots = [c for c in res["execCalls"] if c["args"] and c["args"][0] == "shot"]
+        self.assertEqual(len(shots), 2, f"reopening after close must take a fresh capture, got {shots}")
+        self.assertEqual(len(live), 1, f"expected 1 live ob-feedback overlay after reopen, got {live}")
+        self.assertEqual([e["op"] for e in events], ["open", "open"])
+        self.assertNotEqual(events[0]["id"], events[1]["id"])
+        self.assertEqual(live[0][0], events[1]["id"])
+
+    def test_feedback_open_check_falls_back_across_candidates(self):
+        res = self._run_tabs_script(
+            'await v.command("feedback", cx);\n'
+            'globalThis.__STATUS_HANDLER__ = async (cmd) => {\n'
+            '  if (cmd === "herdr-app") throw new Error("ENOENT");\n'
+            '  return { code: 0, stdout: JSON.stringify({ overlays: ["ob-feedback"] }), stderr: "" };\n'
+            '};\n'
+            'await v.command("feedback", cx);\n'
+        )
+        shots = [c for c in res["execCalls"] if c["args"] and c["args"][0] == "shot"]
+        status_cmds = [c["cmd"] for c in res["execCalls"] if c["args"] and c["args"][0] == "status"]
+        self.assertEqual(len(shots), 1)
+        self.assertIn("/srv/home/.local/bin/herdr-app", status_cmds)
+        self.assertEqual([e["op"] for e in res["events"]], ["open"])
 
 
 if __name__ == "__main__":
