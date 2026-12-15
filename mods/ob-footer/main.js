@@ -7,8 +7,9 @@
 
 import { View, div } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { run, nextCommand, machines, spaces, settings, hc } from "herdr";
+import { run, nextCommand, machines, spaces, settings, hc, closeOverlay } from "herdr";
 import { S, tc, icon, iconButton, current, machineLabel, openMenu, bindingFor, chordLabel } from "./kit.js";
+import { menuHeight, menuAboveAnchor } from "./anchor.js";
 
 const tip = (title, action) => { const k = action ? bindingFor(action) : null; return k ? `${title} (${chordLabel(k)})` : title; };
 
@@ -16,6 +17,9 @@ export default class Footer extends View {
   init(_p, cx) {
     this.w = 0;
     this.hcMachines = []; // [{ name, state, temporary }] from hc
+    this.vaultBounds = null;
+    this.suppressTip = false;
+    this.menuOverlayId = null;
     cx.spawn(async (cx) => {
       for (;;) {
         const c = String(await nextCommand());
@@ -80,7 +84,13 @@ export default class Footer extends View {
     items.push({ separator: true });
     items.push({ label: "Add machine…", icon: "plus", command: "mod.open", args: { name: "machine-add" } });
     items.push({ label: "Machines settings", icon: "settings", command: "app.settings", args: { section: "machines" } });
-    openMenu(items, { width: 260, title: "Machines" });
+    if (this.menuOverlayId) {
+      try { closeOverlay(this.menuOverlayId); } catch {}
+      this.menuOverlayId = null;
+    }
+    const h = menuHeight(items, "Machines");
+    const at = menuAboveAnchor(this.vaultBounds, h);
+    this.menuOverlayId = openMenu(items, { width: 260, title: "Machines", ...(at ? { at } : {}) });
   }
 
   render() {
@@ -92,7 +102,13 @@ export default class Footer extends View {
     return h_flex().id("root").size_full().min_w(0).px(S.pad).gap(2).items_center().bg(t.chrome).border_t(1).border_color(t.border)
       .on_size_change((s, cx) => { const w0 = s.width / (settings().zoom || 1); if (Math.abs(w0 - this.w) > 1) { this.w = w0; cx.notify(); } })
       .child(h_flex().id("vault").flex_1().min_w(0).h(28).px(6).gap(8).items_center().rounded(S.radius).cursor_pointer()
-        .hover((s) => s.bg(t.hover)).tooltip("Switch machine")
+        .hover((s) => s.bg(t.hover))
+        .when(!this.suppressTip, (e) => e.tooltip("Switch machine"))
+        .on_mouse_down("left", (e, cx) => {
+          this.vaultBounds = e.bounds ?? null;
+          if (!this.suppressTip) { this.suppressTip = true; cx.notify(); }
+        })
+        .on_hover((_h, cx) => { if (this.suppressTip) { this.suppressTip = false; cx.notify(); } })
         .on_click(() => this.menu())
         .child(icon("chevron-up", S.iconXs, t.dim))
         .child(icon(m ? "server" : "monitor", S.iconSm, t.muted))
