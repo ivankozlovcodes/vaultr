@@ -475,20 +475,114 @@ class AntigravityScheduledTasks(unittest.TestCase):
             CID_1, 2, "schedule", {"CronExpression": "0 * * * *", "Prompt": "killed"},
             task_desc="Cron: 0 * * * *, Prompt: killed", step_status=7,
         )
-        m_cmd, td_cmd, sp_cmd = _make_step_blobs(
-            CID_1, 3, "run_command",
-            {"CommandLine": "echo 'schedule Cron: */5 * * * * Timer: 1h'"},
-            task_desc="Cron: fake command output mentioning schedule and Timer: 1h",
+        m_read, td_read, sp_read = _make_step_blobs(
+            CID_1, 3, "read_file",
+            {"Path": "/srv/fake-cron.txt"},
+            task_desc="Cron: fake output mentioning schedule and Timer: 1h",
             step_status=2,
+        )
+        m_fg, td_fg, sp_fg = _make_step_blobs(
+            CID_1, 4, "run_command",
+            {"CommandLine": "echo foreground"},
+            task_desc=None,
+            step_status=2,
+        )
+        m_bg_done, td_bg_done, sp_bg_done = _make_step_blobs(
+            CID_1, 5, "run_command",
+            {"CommandLine": "wait-cmd --watch"},
+            task_desc="wait-cmd --watch",
+            step_status=3,
+        )
+        m_bg_cancel, td_bg_cancel, sp_bg_cancel = _make_step_blobs(
+            CID_1, 6, "run_command",
+            {"CommandLine": "wait-cmd --watch"},
+            task_desc="wait-cmd --watch",
+            step_status=6,
         )
         _make_conv_db(self.agy / "conversations" / f"{CID_1}.db", [
             (1, 132, 3, m_done, td_done, sp_done),
             (2, 132, 7, m_err, td_err, sp_err),
-            (3, 132, 2, m_cmd, td_cmd, sp_cmd),
+            (3, 132, 2, m_read, td_read, sp_read),
+            (4, 132, 2, m_fg, td_fg, sp_fg),
+            (5, 132, 3, m_bg_done, td_bg_done, sp_bg_done),
+            (6, 132, 6, m_bg_cancel, td_bg_cancel, sp_bg_cancel),
         ])
         res = self._scan_one(CID_1, "t_idle")
         self.assertEqual(res["errors"], [])
         self.assertEqual(res["terms"]["t_idle"].get("scheduled", 0), 0)
+
+    def test_detects_active_background_run_command_and_workflow_tasks(self):
+        m_bg, td_bg, sp_bg = _make_step_blobs(
+            CID_1, 1, "run_command",
+            {"CommandLine": "wait-cmd --watch"},
+            task_desc="wait-cmd --watch",
+            short_desc="Wait for remote event",
+            step_status=2,
+        )
+        _make_conv_db(self.agy / "conversations" / f"{CID_1}.db", [
+            (1, 132, 2, m_bg, td_bg, sp_bg),
+        ])
+        res_one = self._scan_one(CID_1, "t_bg")
+        self.assertEqual(res_one["errors"], [])
+        self.assertEqual(res_one["terms"]["t_bg"].get("scheduled"), 1)
+
+        m_sched, td_sched, sp_sched = _make_step_blobs(
+            CID_2, 2, "schedule",
+            {"CronExpression": "*/5 * * * *", "Prompt": "poll"},
+            task_desc="Cron: */5 * * * *, Prompt: poll",
+            step_status=2,
+        )
+        m_wf, td_wf, sp_wf = _make_step_blobs(
+            CID_2, 3, "run_workflow",
+            {"Description": "Fan out review"},
+            task_desc="Fan out review workflow",
+            step_status=2,
+        )
+        m_fg, td_fg, sp_fg = _make_step_blobs(
+            CID_2, 4, "run_command",
+            {"CommandLine": "ls"},
+            task_desc=None,
+            step_status=2,
+        )
+        m_done, td_done, sp_done = _make_step_blobs(
+            CID_2, 5, "run_command",
+            {"CommandLine": "wait-cmd --watch"},
+            task_desc="wait-cmd --watch",
+            step_status=3,
+        )
+        _make_conv_db(self.agy / "conversations" / f"{CID_2}.db", [
+            (1, 132, 2, m_bg, td_bg, sp_bg),
+            (2, 132, 2, m_sched, td_sched, sp_sched),
+            (3, 132, 2, m_wf, td_wf, sp_wf),
+            (4, 132, 2, m_fg, td_fg, sp_fg),
+            (5, 132, 3, m_done, td_done, sp_done),
+        ])
+        res_mix = self._scan_one(CID_2, "t_mix")
+        self.assertEqual(res_mix["errors"], [])
+        self.assertEqual(res_mix["terms"]["t_mix"].get("scheduled"), 3)
+
+        cid_wal = "22222222-3333-4444-5555-666666666666"
+        _make_conv_db(
+            self.agy / "conversations" / f"{cid_wal}.db",
+            [(1, 132, 2, m_bg, td_bg, sp_bg)],
+            wal=True,
+        )
+        res_wal = self._scan_one(cid_wal, "t_wal_bg")
+        self.assertEqual(res_wal["errors"], [])
+        self.assertEqual(res_wal["terms"]["t_wal_bg"].get("scheduled"), 1)
+
+        cid_json = "33333333-4444-5555-6666-777777777777"
+        sp_json = json.dumps({"tool": "run_command"}).encode("utf-8")
+        _make_conv_db(
+            self.agy / "conversations" / f"{cid_json}.db",
+            [
+                (1, 132, 2, None, td_bg, sp_json),
+                (2, 132, 2, None, None, sp_json),
+            ],
+        )
+        res_json = self._scan_one(cid_json, "t_json_bg")
+        self.assertEqual(res_json["errors"], [])
+        self.assertEqual(res_json["terms"]["t_json_bg"].get("scheduled"), 1)
 
     def test_missing_corrupt_and_wal_conversation_db(self):
         # Missing DB: no error, no file created

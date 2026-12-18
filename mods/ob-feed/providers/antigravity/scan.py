@@ -297,10 +297,28 @@ def _pb_tool_name(blob, nested=False):
     return None
 
 
+_BG_TASK_TOOLS = frozenset(("run_command", "run_workflow"))
+
+
+def _has_task_details(task_details):
+    if isinstance(task_details, (bytes, bytearray, memoryview)):
+        for fn, wt, v in _pb_fields(task_details):
+            if fn in (1, 4) and wt == 2 and v.decode("utf-8", "ignore").strip():
+                return True
+        return False
+    if isinstance(task_details, str):
+        return bool(task_details.strip())
+    return False
+
+
 def _is_scheduled_step(task_details, metadata, step_payload):
     tool = _pb_tool_name(metadata, nested=False) or _pb_tool_name(step_payload, nested=True)
     if tool is not None:
-        return tool == "schedule"
+        if tool == "schedule":
+            return True
+        if tool in _BG_TASK_TOOLS:
+            return _has_task_details(task_details)
+        return False
     if isinstance(step_payload, (bytes, bytearray, str)):
         raw = step_payload.decode("utf-8", "ignore") if isinstance(step_payload, (bytes, bytearray)) else step_payload
         s = raw.strip()
@@ -312,7 +330,12 @@ def _is_scheduled_step(task_details, metadata, step_payload):
             if isinstance(obj, dict):
                 tname = obj.get("tool") or obj.get("name")
                 if isinstance(tname, str) and tname.strip():
-                    return tname.strip() == "schedule"
+                    tn = tname.strip()
+                    if tn == "schedule":
+                        return True
+                    if tn in _BG_TASK_TOOLS:
+                        return _has_task_details(task_details)
+                    return False
                 if "CronExpression" in obj or "DurationSeconds" in obj:
                     return True
     if isinstance(task_details, (bytes, bytearray)):
